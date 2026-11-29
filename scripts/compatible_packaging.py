@@ -252,6 +252,11 @@ def _system_path(path):
     return '..' not in Path(path).parts and path.startswith(('/usr/lib/', '/System/Library/'))
 
 
+def _system_runtime_image(path):
+    # The dynamic-loader trace includes a wrapper child's executable, not just dylibs.
+    return _system_path(path) or path in ('/bin/bash', '/bin/sh', '/usr/bin/perl')
+
+
 def _dependencies(path, env, kegs, allowed):
     output = _run(['/usr/bin/otool', '-L', path], env).stdout
     names = [line.strip().split(' (compatibility version', 1)[0]
@@ -326,7 +331,7 @@ def _audit(packages, commands, env):
         if command != 'ldid':
             patterns = {'make': r'^GNU Make ([0-9]+(?:\.[0-9]+)+)',
                         'xz': r'^xz \(XZ Utils\) ([0-9]+(?:\.[0-9]+)+)',
-                        'dpkg-deb': r'backend version ([0-9]+(?:\.[0-9]+)+)'}
+                        'dpkg-deb': r'^(?:Debian .+ backend version|dpkg-deb version) ([0-9]+(?:\.[0-9]+)+)\b'}
             match = re.search(patterns[command], proc.stdout, re.M)
             if not match or _compare(match.group(1), data['version'].split('_')[0]) != 0:
                 raise ValueError('binary version differs from installed core receipt: ' + command)
@@ -339,7 +344,7 @@ def _audit(packages, commands, env):
         allowed = _closure(data['package'], packages) | {data['package']}
         for entry in loaded:
             entry = entry.strip()
-            if _system_path(entry):
+            if _system_runtime_image(entry):
                 actual.append({'resolved': entry, 'system': True})
                 continue
             owner, real = _owned(Path(entry), kegs)

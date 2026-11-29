@@ -411,13 +411,14 @@ def prepare(project, lock):
     # Source/SDK remain immutable; packaging follows the selected bounded policy.
     install_packaging(lock, root/'downloads')
     package_bins = packaging_bin_paths(lock)
+    # Actions prepends each exported line, so write the reverse of the
+    # current process's PATH order. The audited dpkg/bin must win over libexec.
+    paths = [str(path) for path in package_bins + [theos/'bin']]
     if os.environ.get('GITHUB_PATH'):
         with open(os.environ['GITHUB_PATH'], 'a') as stream:
-            for path in package_bins:
-                stream.write(str(path)+'\n')
-            stream.write(str(theos/'bin')+'\n')
-    os.environ['PATH'] = os.pathsep.join([str(path) for path in package_bins] +
-                                       [str(theos/'bin'), os.environ.get('PATH','')])
+            for path in reversed(paths):
+                stream.write(path+'\n')
+    os.environ['PATH'] = os.pathsep.join(paths + [os.environ.get('PATH','')])
     print('Prepared exact Theos/SDK and packaging tools')
 
 
