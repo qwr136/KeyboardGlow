@@ -19,6 +19,9 @@
 
 空格状态位：`0x01` 自定义标签存在，`0x02` 挂在键视图，`0x04` 标签/键视图在窗口可见，`0x08` 当前原字形仍在键图层且有内容，`0x10` 原字形隐藏。它们描述图层状态，不等于最终屏幕像素。按键诊断事件 `pressed-key-background-changed` 仅表示本键颜色层成功插入；`touch-skip` 表示当前键帽图层不可安全取得，因此本次不会上色。
 
+Space键底色诊断会记录按压着色跳过原因；若首帧原生渲染图层尚未生成，会在约 0.04、0.10、0.18 秒三个时点有界重取，不会无限轮询。成功后若手指已松开，立即开始 1.8 秒淡出。记录里如果多次出现 `pressed-key-color-retry-exhausted`，表示图层在有限重试窗口内仍不符合安全条件，避免误染字形或其它键帽。
+
+
 ## 静态依据与验证边界
 
 `Filter.Bundles` 指向 UIKit 框架在多个宿主中匹配的过滤条件，并非某个键盘专属进程。运行时会针对 iOS 16.5 的 App／AppeX／InputUI 宿主延迟检查键盘类与方法签名，避免宿主启动时 UIKit 私有类尚未装载而跳过 Hook；是否被目标 RootHide 注入器加载仍需真机确认。跨 App 偏好经固定 RootHide 映射目录中的只读快照共享。布局回调的签名证据来自 [iOS 16.4 头文件转储](https://github.com/lechium/iPhone_OS_16.4_20E247/blob/6e936b9f702d6d5746430d3d918709479dffafb5/System/Library/PrivateFrameworks/UIKitCore/UIKeyboardLayoutStar.h)。单键的独立背景/字形分层、回车类型转发可对照 [同机型 iOS 17.6.1 静态材料](https://github.com/SuperChaoM/iPhone15-3_17.6.1_21G101_Restore/tree/95df6b804bee0e01538eb2ddad0413609938d063/System/Library/PrivateFrameworks/UIKitCore.framework) 中的 `UIKBKeyView`、`UIKBRenderer` 和 `UIKeyboardImpl`。不直接复制这些项目代码，不把静态证据称为 20F66 真机验证。

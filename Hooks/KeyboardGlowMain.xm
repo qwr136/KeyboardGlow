@@ -29,6 +29,8 @@
 @property(nonatomic, strong) UIColor *keyboardglow_color;
 @property(nonatomic, weak) UIWindow *keyboardglow_window;
 @property(nonatomic) CFTimeInterval keyboardglow_safeTime;
+@property(nonatomic) BOOL keyboardglow_touchEnded;
+@property(nonatomic) NSUInteger keyboardglow_retryCount;
 @end
 @implementation KeyboardGlowWeakViewBox
 @end
@@ -227,6 +229,7 @@ static UIView *keyboardglow_layoutOf(UIView *view) {
 }
 
 static UIView *keyboardglow_keyViewFrom(UIView *view, UIView *layout) {
+    if (!view || !layout || ![view isDescendantOfView:layout]) return nil;
     for (UIView *candidate = view; candidate && candidate != layout; candidate = candidate.superview) {
         if (keyboardglow_keyViewClass && [candidate isKindOfClass:keyboardglow_keyViewClass]) return candidate;
     }
@@ -274,6 +277,17 @@ static KeyboardGlowLayers *keyboardglow_pressedLayers(UIView *keyView, const cha
     return layers;
 }
 
+static BOOL keyboardglow_recentSafeSpaceContext(UIView *view, UIView *layout) {
+    if (!view || !layout || !keyboardglow_spaceTitle.length) return NO;
+    id key=keyboardglow_object(view,@selector(key));
+    if (![key isKindOfClass:keyboardglow_treeClass]) return NO;
+    id rawKeyName=keyboardglow_object(key,@selector(name));
+    if (![rawKeyName isKindOfClass:NSString.class] || ![rawKeyName isEqualToString:@"Space-Key"]) return NO;
+    KeyboardGlowWeakViewBox *lastSafe=objc_getAssociatedObject(view,&keyboardglow_lastSafeLayoutKey);
+    return lastSafe.keyboardglow_view==layout && lastSafe.keyboardglow_window &&
+        view.window==lastSafe.keyboardglow_window && (CACurrentMediaTime()-lastSafe.keyboardglow_safeTime)<=2.0;
+}
+
 static BOOL keyboardglow_actionKey(id key, KeyboardGlowLayoutState *state) {
     int returnType = keyboardglow_int(key, @selector(displayType));
     int hint = keyboardglow_int(key, @selector(displayTypeHint));
@@ -319,8 +333,9 @@ static void keyboardglow_styleCap(UIView *view) {
         KeyboardGlowWeakViewBox *lastSafe = objc_getAssociatedObject(view, &keyboardglow_lastSafeLayoutKey);
         BOOL recentSafeWindow = lastSafe.keyboardglow_window && view.window == lastSafe.keyboardglow_window &&
             (CACurrentMediaTime() - lastSafe.keyboardglow_safeTime) <= 2.0;
-        BOOL sameSafeContext = namedSpace && keyboardglow_spaceTitle.length && lastSafe.keyboardglow_view &&
-            recentSafeWindow && (!layout || layout == lastSafe.keyboardglow_view || layout.window == lastSafe.keyboardglow_window);
+        BOOL sameSafeContext = namedSpace && keyboardglow_recentSafeSpaceContext(view,layout) &&
+            lastSafe.keyboardglow_view && recentSafeWindow &&
+            (!layout || layout == lastSafe.keyboardglow_view || layout.window == lastSafe.keyboardglow_window);
         if (sameSafeContext) {
             keyboardglow_preserveSpaceLabelForRedraw(view);
             keyboardglow_diagSpaceView(view, "retain-space-during-transient-traits");
@@ -563,12 +578,23 @@ static void keyboardglow_finishTouch(UIView *layout, BOOL fade) {
     }
     KeyboardGlowWeakViewBox *box = objc_getAssociatedObject(layout, &keyboardglow_pressedSpaceBoxKey);
     UIView *pressedKey = box.keyboardglow_view;
-    if (pressedKey && keyboardglow_spaceAppearanceState(pressedKey))
-        keyboardglow_diagSpaceView(pressedKey, fade ? "touch-up-before-restore" : "touch-cancel-before-restore");
-    objc_setAssociatedObject(layout, &keyboardglow_pressedSpaceBoxKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (box) {
+        box.keyboardglow_touchEnded = YES;
+        if (pressedKey && keyboardglow_spaceAppearanceState(pressedKey))
+            keyboardglow_diagSpaceView(pressedKey, fade ? "touch-up-before-restore" : "touch-cancel-before-restore");
+        keyboardglow_fadePressedKey(pressedKey);
+        __weak UIView *weakLayout = layout;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.28*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            UIView *strongLayout=weakLayout;
+            if (strongLayout && objc_getAssociatedObject(strongLayout,&keyboardglow_pressedSpaceBoxKey)==box)
+                objc_setAssociatedObject(strongLayout,&keyboardglow_pressedSpaceBoxKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        });
+    } else {
+        objc_setAssociatedObject(layout, &keyboardglow_pressedSpaceBoxKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
     if (fade) keyboardglow_diagOnce(&keyboardglow_diagReleaseOnce, "touch-up", "pressed-key-background-fade-started");
     else keyboardglow_diagOnce(&keyboardglow_diagCancelOnce, "touch-cancel", "pressed-key-background-fade-started");
-    keyboardglow_fadePressedKey(pressedKey);
+    keyboardglow_endGlow(layout, NO);
 }
 
 static BOOL keyboardglow_applyPressedTint(UIView *layout, KeyboardGlowWeakViewBox *box, const char **reason) {
@@ -579,24 +605,34 @@ static BOOL keyboardglow_applyPressedTint(UIView *layout, KeyboardGlowWeakViewBo
         return NO;
     }
     KeyboardGlowLayers *layers=keyboardglow_pressedLayers(keyView,reason);
-    return layers && keyboardglow_showPressedKey(layout,keyView,layers,box.keyboardglow_color);
+    if (!layers) return NO;
+    return keyboardglow_showPressedKey(layout,keyView,layers,box.keyboardglow_color,reason);
 }
 
-static void keyboardglow_schedulePressedTintRetry(UIView *layout, KeyboardGlowWeakViewBox *box) {
+static void keyboardglow_schedulePressedTintRetry(UIView *layout, KeyboardGlowWeakViewBox *box, NSUInteger attempt) {
+    static const NSTimeInterval delays[]={0.04,0.06,0.08};
+    if (attempt>=sizeof(delays)/sizeof(delays[0])) return;
     __weak UIView *weakLayout=layout;
-    dispatch_async(dispatch_get_main_queue(),^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delays[attempt]*NSEC_PER_SEC)),
+                   dispatch_get_main_queue(),^{
         UIView *strongLayout=weakLayout;
-        if (!strongLayout || objc_getAssociatedObject(strongLayout,&keyboardglow_pressedSpaceBoxKey)!=box ||
-            !keyboardglow_enabled || !keyboardglow_glowEnabled ||
-            !keyboardglow_state(strongLayout).keyboardglow_safe) return;
-        const char *reason="layer-retry";
+        UIView *keyView=box.keyboardglow_view;
+        if (!strongLayout || !keyView || objc_getAssociatedObject(strongLayout,&keyboardglow_pressedSpaceBoxKey)!=box ||
+            !keyboardglow_enabled || !keyboardglow_glowEnabled || !strongLayout.window ||
+            (!keyboardglow_state(strongLayout).keyboardglow_safe &&
+             !keyboardglow_recentSafeSpaceContext(keyView,strongLayout))) return;
+        const char *reason="pressed-layer-not-ready";
         if (keyboardglow_applyPressedTint(strongLayout,box,&reason)) {
-            keyboardglow_diagOnce(&keyboardglow_diagWaveOnce,"touch-effect","pressed-key-background-changed; release-fade=1.8s");
-        } else {
-            char detail[96];
-            snprintf(detail,sizeof(detail),"pressed-key-color-retry-skipped reason=%s",reason);
-            keyboardglow_diag("touch-skip",detail);
+            if (box.keyboardglow_touchEnded) keyboardglow_fadePressedKey(keyView);
+            keyboardglow_diag("pressed-key-color-retry-succeeded",reason);
+            return;
         }
+        char detail[112];
+        snprintf(detail,sizeof(detail),"attempt=%lu reason=%s",(unsigned long)(attempt+1),reason);
+        if (attempt+1<sizeof(delays)/sizeof(delays[0])) {
+            keyboardglow_diag("pressed-key-color-retry-pending",detail);
+            keyboardglow_schedulePressedTintRetry(strongLayout,box,attempt+1);
+        } else keyboardglow_diag("pressed-key-color-retry-exhausted",detail);
     });
 }
 
@@ -639,8 +675,8 @@ static void keyboardglow_schedulePressedTintRetry(UIView *layout, KeyboardGlowWe
     if (isSpace) keyboardglow_diagSpaceView(cap,cap?"touch-down":"touch-down-no-key-view");
     KeyboardGlowWeakViewBox *box=[KeyboardGlowWeakViewBox new];
     box.keyboardglow_view=cap;
-    box.keyboardglow_key=key;
-    box.keyboardglow_color=keyboardglow_randomKeyColor();
+    box.keyboardglow_key = key;
+    box.keyboardglow_color = keyboardglow_randomKeyColor();
     objc_setAssociatedObject(layout,&keyboardglow_pressedSpaceBoxKey,box,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
     if (!keyboardglow_glowEnabled) {
@@ -655,7 +691,7 @@ static void keyboardglow_schedulePressedTintRetry(UIView *layout, KeyboardGlowWe
         char detail[112];
         snprintf(detail,sizeof(detail),"pressed-key-color-skipped reason=%s; retry=main-turn",layerReason);
         keyboardglow_diagOnce(&keyboardglow_diagWaveSkipOnce,"touch-skip",detail);
-        if (cap) keyboardglow_schedulePressedTintRetry(layout,box);
+        if (cap) keyboardglow_schedulePressedTintRetry(layout,box,0);
     }
 }
 
