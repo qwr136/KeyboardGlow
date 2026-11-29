@@ -46,6 +46,11 @@ class KeyboardGlowRegressions(unittest.TestCase):
         self.assertIn('UIColorPickerViewController', panel)
         self.assertIn('finish(@"")', panel)
 
+    def test_logos_cpp_and_objc_helpers_share_c_linkage(self):
+        style = source('Sources/KeyboardGlowStyle.h')
+        for function in ('validTitle', 'colorFromHex', 'canPlaceCap'):
+            self.assertRegex(style, rf'^FOUNDATION_EXPORT [^;\n]+\bkeyboardglow_{function}\('.replace('^', '(?m)^', 1))
+
     def test_visual_input_boundary_and_forwarding(self):
         hook = source('Hooks/KeyboardGlowMain.xm')
         self.assertNotRegex(hook, r'\b(insertText|representedString|deleteBackward|inputDelegate|sendEvent|NSLog|NSURLSession)\b')
