@@ -23,7 +23,7 @@ static Class keyboardglow_layoutClass;
 static Class keyboardglow_treeClass;
 static NSHashTable<UIView *> *keyboardglow_keyViews;
 static NSHashTable<UIView *> *keyboardglow_layouts;
-static BOOL keyboardglow_enabled, keyboardglow_glowEnabled, keyboardglow_diagnosticsEnabled;
+static BOOL keyboardglow_enabled, keyboardglow_glowEnabled, keyboardglow_randomKeysEnabled, keyboardglow_diagnosticsEnabled;
 static NSString *keyboardglow_spaceTitle;
 static UIColor *keyboardglow_returnColor;
 static char keyboardglow_stateKey, keyboardglow_layersKey, keyboardglow_randomColorKey, keyboardglow_effectiveColorKey;
@@ -225,13 +225,14 @@ static void keyboardglow_styleCap(UIView *view) {
     BOOL isSpace = strcmp(role, "space") == 0;
     BOOL isReturn = strcmp(role, "return") == 0;
     NSString *title = nil;
-    UIColor *keyTint = keyboardglow_colorForKey(key, view);
-    UIColor *color = [keyTint colorWithAlphaComponent:0.20];
+    UIColor *keyTint = keyboardglow_randomKeysEnabled ? keyboardglow_colorForKey(key, view) : nil;
+    UIColor *color = keyTint ? [keyTint colorWithAlphaComponent:0.20] : nil;
     if (isSpace && keyboardglow_spaceTitle.length) {
         title = keyboardglow_spaceTitle;
     } else if (isReturn && keyboardglow_returnColor) {
         color = keyboardglow_returnColor;
     }
+    if (!title && !color) { keyboardglow_restoreKey(view); return; }
     static const char *restRoles[] = {"shift", "number-plane", "space", "delete", "return"};
     keyboardglow_diagRole("key-candidate", role, &keyboardglow_diagRoleMask,
                           restRoles, sizeof(restRoles)/sizeof(restRoles[0]));
@@ -265,6 +266,8 @@ static void keyboardglow_refreshConfiguration(void) {
     keyboardglow_enabled = [config keyboardglow_isEnabled];
     id glow = [config keyboardglow_valueForKey:@"glowEnabled" defaultValue:@YES];
     keyboardglow_glowEnabled = [glow isKindOfClass:NSNumber.class] && [glow boolValue];
+    id randomKeys = [config keyboardglow_valueForKey:@"randomRestKeysEnabled" defaultValue:@NO];
+    keyboardglow_randomKeysEnabled = [randomKeys isKindOfClass:NSNumber.class] && [randomKeys boolValue];
     keyboardglow_spaceTitle = keyboardglow_validTitle([config keyboardglow_valueForKey:@"spaceTitle" defaultValue:nil]);
     id colorValue = [config keyboardglow_valueForKey:@"returnColor" defaultValue:nil];
     if (![config keyboardglow_hasValueForKey:@"returnColor"]) {

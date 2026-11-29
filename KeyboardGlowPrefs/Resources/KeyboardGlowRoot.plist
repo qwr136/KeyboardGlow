@@ -42,6 +42,15 @@
         </dict>
         <dict>
             <key>cell</key><string>PSSwitchCell</string>
+            <key>label</key><string>静止五键随机底色</string>
+            <key>sfIcon</key><string>paintpalette</string>
+            <key>accentColor</key><string>#A855F7</string>
+            <key>key</key><string>randomRestKeysEnabled</string>
+            <key>defaults</key><string>com.minis.keyboardglow</string>
+            <key>default</key><false/>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSSwitchCell</string>
             <key>label</key><string>启用光效</string>
             <key>sfIcon</key><string>sparkles</string>
             <key>accentColor</key><string>#5563CF</string>

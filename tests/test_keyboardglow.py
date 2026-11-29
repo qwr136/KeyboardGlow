@@ -31,8 +31,8 @@ class KeyboardGlowRegressions(unittest.TestCase):
     def test_user_controls_match_readers(self):
         spec = plistlib.loads((ROOT/'KeyboardGlowPrefs/Resources/KeyboardGlowRoot.plist').read_bytes())
         rows = [r for r in spec['items'] if 'key' in r]
-        self.assertEqual(len(rows), 5)
-        allowed = {'enabled': False, 'spaceTitle': '', 'returnColor': '', 'glowEnabled': True, 'diagnosticsEnabled':False}
+        self.assertEqual(len(rows), 6)
+        allowed = {'enabled': False, 'spaceTitle': '', 'returnColor': '', 'glowEnabled': True, 'randomRestKeysEnabled': False, 'diagnosticsEnabled':False}
         reader = source('Hooks/KeyboardGlowMain.xm') + source('Sources/KeyboardGlowConfig.m')
         for row in rows:
             name = row['key']
@@ -141,6 +141,23 @@ class KeyboardGlowRegressions(unittest.TestCase):
         self.assertEqual(seed['preferences'], {})
         self.assertIn('keyboardglow_reload]', hook)
         self.assertIn('keyboardglow_scheduleInstallRetries();', hook)
+
+    def test_static_five_key_random_colors_have_independent_off_default(self):
+        hook = source('Hooks/KeyboardGlowMain.xm')
+        plist = plistlib.loads((ROOT/'KeyboardGlowPrefs/Resources/KeyboardGlowRoot.plist').read_bytes())
+        row, = [r for r in plist['items'] if r.get('key') == 'randomRestKeysEnabled']
+        self.assertIs(row['default'], False)
+        self.assertIn('keyboardglow_randomKeysEnabled', hook)
+        self.assertIn('keyboardglow_randomKeysEnabled ? keyboardglow_colorForKey(key, view) : nil', hook)
+        self.assertIn('keyboardglow_restKeyRole(key, state)', hook)
+        policy = source('Sources/KeyboardGlowPolicy.h')
+        for role in ('SHIFT','NUMBER','SPACE','DELETE','RETURN'):
+            self.assertIn('KEYBOARDGLOW_REST_' + role, policy)
+        style = hook[hook.index('static void keyboardglow_styleCap'):hook.index('static void keyboardglow_refreshLayout')]
+        self.assertIn('if (!role)', style)
+        self.assertIn('if (isSpace && keyboardglow_spaceTitle.length)', style)
+        self.assertIn('else if (isReturn && keyboardglow_returnColor)', style)
+        self.assertIn('if (!title && !color)', style)
 
     def test_diagnostics_are_opt_in_and_content_free(self):
         plist = plistlib.loads((ROOT/'KeyboardGlowPrefs/Resources/KeyboardGlowRoot.plist').read_bytes())
