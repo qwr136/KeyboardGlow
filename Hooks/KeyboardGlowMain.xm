@@ -37,6 +37,8 @@ static int keyboardglow_int(id obj, SEL sel) {
     return keyboardglow_matches(obj, sel, "i") ? ((int (*)(id, SEL))objc_msgSend)(obj, sel) : -1;
 }
 
+static UIView *keyboardglow_layoutOf(UIView *view);
+
 static UIColor *keyboardglow_randomKeyColor(void) {
     CGFloat hue = (CGFloat)arc4random_uniform(36000) / 36000.0;
     CGFloat saturation = 0.66 + (CGFloat)arc4random_uniform(2600) / 10000.0;
@@ -57,8 +59,9 @@ static NSCache<NSString *, UIColor *> *keyboardglow_randomColorCache(void) {
 static UIColor *keyboardglow_colorForKey(id key, UIView *keyView) {
     NSString *identity = nil;
     id rawName = keyboardglow_object(key, @selector(name));
-    if ([rawName isKindOfClass:NSString.class] && rawName.length && rawName.length <= 96) {
-        identity = [@"name:" stringByAppendingString:rawName];
+    NSString *keyName = [rawName isKindOfClass:NSString.class] ? rawName : nil;
+    if (keyName.length && keyName.length <= 96) {
+        identity = [@"name:" stringByAppendingString:keyName];
     } else if (keyView) {
         CGRect rect = keyView.frame;
         identity = [NSString stringWithFormat:@"slot:%p:%.0f:%.0f", (__bridge void *)keyboardglow_layoutOf(keyView),

@@ -152,7 +152,7 @@ class KeyboardGlowRegressions(unittest.TestCase):
         self.assertIn('keyboardglow_colorForKey(key, pressedKeyView)', hook)
         self.assertIn('keyboardglow_showGlow(layout, frame, pressedColor)', hook)
         self.assertIn('keyboardglow_randomColorCache()', hook)
-        self.assertIn('@"name:" stringByAppendingString:rawName', hook)
+        self.assertIn('identity = [@"name:" stringByAppendingString:keyName]', hook)
         self.assertIn('keyboardglow_randomColorKey, color', hook)
         self.assertIn('glow.fillColor = [tint colorWithAlphaComponent:0.32].CGColor', effects)
         self.assertIn('glow.shadowColor = tint.CGColor', effects)
