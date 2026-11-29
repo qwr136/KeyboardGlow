@@ -31,8 +31,8 @@ class KeyboardGlowRegressions(unittest.TestCase):
     def test_user_controls_match_readers(self):
         spec = plistlib.loads((ROOT/'KeyboardGlowPrefs/Resources/KeyboardGlowRoot.plist').read_bytes())
         rows = [r for r in spec['items'] if 'key' in r]
-        self.assertEqual(len(rows), 4)
-        allowed = {'enabled': False, 'spaceTitle': '', 'returnColor': '', 'glowEnabled': True}
+        self.assertEqual(len(rows), 5)
+        allowed = {'enabled': False, 'spaceTitle': '', 'returnColor': '', 'glowEnabled': True, 'diagnosticsEnabled':False}
         reader = source('Hooks/KeyboardGlowMain.xm') + source('Sources/KeyboardGlowConfig.m')
         for row in rows:
             name = row['key']
@@ -63,7 +63,7 @@ class KeyboardGlowRegressions(unittest.TestCase):
         self.assertIn('@selector(isSecureTextEntry)', hook)
         self.assertIn('keyboardglow_actionMatch(', hook)
         self.assertIn('keyboardglow_applyKeyAppearance(', hook)
-        self.assertIn('keyboardglow_showGlow(layout, frame, pressedColor)', hook)
+        self.assertIn('keyboardglow_showGlow(layout, origin, tapColor)', hook)
         self.assertIn('keyboardglow_endGlow((UIView *)self, YES)', hook)
         self.assertIn('keyboardglow_endGlow((UIView *)self, NO)', hook)
         self.assertGreaterEqual(hook.count('keyboardglow_ownSignature('), 8)
@@ -77,10 +77,9 @@ class KeyboardGlowRegressions(unittest.TestCase):
         self.assertIn('insertSublayer:tint above:bg', ui)
         self.assertNotRegex(ui, r'\b(?:glyph|bg)\.contents\s*=')
         self.assertIn('removeFromSuperlayer', ui)
-        self.assertIn('release.duration = 0.24', ui)
-        self.assertNotIn('pulse.duration = 1.20', ui)
-        self.assertIn('tint.shadowRadius = 3.5', ui)
-        self.assertIn('colorWithAlphaComponent:0.20', source('Hooks/KeyboardGlowMain.xm'))
+        self.assertIn('release.duration = 0.28', ui)
+        self.assertIn('CAGradientLayerTypeRadial', ui) if 'CAGradientLayerTypeRadial' in ui else self.assertIn('kCAGradientLayerRadial', ui)
+        self.assertIn('keyboardglow_showGlow', ui)
 
     def test_alpha_picker_and_legacy_color_migration(self):
         panel = source('KeyboardGlowPrefs/KeyboardGlowRootListController.m')
@@ -106,9 +105,11 @@ class KeyboardGlowRegressions(unittest.TestCase):
         self.assertNotIn('doneColor', keyed)
         hook = source('Hooks/KeyboardGlowMain.xm')
         self.assertIn('UIReturnKeySearch, UIReturnKeySend, UIReturnKeyDone', hook)
-        self.assertIn('if (role) color = keyboardglow_returnColor', hook)
+        self.assertIn('else if (isReturn && keyboardglow_returnColor)', hook)
         self.assertIn('objc_setAssociatedObject(view, &keyboardglow_effectiveColorKey, color', hook)
-        self.assertIn('objc_getAssociatedObject(pressedKeyView, &keyboardglow_effectiveColorKey)', hook)
+        self.assertNotIn('keyboardglow_returnColor;', hook[hook.index('- (void)touchDownWithKey:'):hook.index('- (void)touchUp:')])
+        self.assertIn('keyboardglow_diagRole("key-touch"', hook)
+        self.assertIn('keyboardglow_randomKeyColor()', hook[hook.index('- (void)touchDownWithKey:'):hook.index('- (void)touchUp:')])
         native = source('tests/keyboardglow_policy.c')
         self.assertIn('keyboardglow_actionMatch(21, 6, 6, true, 6, 7, 9) == 1', native)
         self.assertIn('keyboardglow_actionMatch(21, 7, 7, true, 6, 7, 9) == 1', native)
@@ -141,6 +142,33 @@ class KeyboardGlowRegressions(unittest.TestCase):
         self.assertIn('keyboardglow_reload]', hook)
         self.assertIn('keyboardglow_scheduleInstallRetries();', hook)
 
+    def test_diagnostics_are_opt_in_and_content_free(self):
+        plist = plistlib.loads((ROOT/'KeyboardGlowPrefs/Resources/KeyboardGlowRoot.plist').read_bytes())
+        rows = [row for row in plist['items'] if row.get('key') == 'diagnosticsEnabled']
+        self.assertEqual(len(rows), 1)
+        self.assertIs(rows[0]['default'], False)
+        hook = source('Hooks/KeyboardGlowMain.xm')
+        self.assertIn('diagnosticsEnabled', hook)
+        self.assertIn('os_log_create("com.minis.keyboardglow", "diagnostic")', hook)
+        self.assertIn('host=%{public}s', hook)
+        self.assertIn('keyboard-layout', hook)
+        self.assertIn('keyboard-touch', hook)
+        self.assertIn('hook-signature', hook)
+        self.assertIn('touch-effect', hook)
+        self.assertNotIn('touch.description', hook)
+        self.assertNotRegex(hook, r'\b(insertText|representedString|deleteBackward|event\.allTouches|locationInView:)\b')
+
+    def test_static_random_keys_are_exact_five(self):
+        policy = source('Sources/KeyboardGlowPolicy.h')
+        hook = source('Hooks/KeyboardGlowMain.xm')
+        native = source('tests/keyboardglow_policy.c')
+        for role in ('SHIFT','NUMBER','SPACE','DELETE','RETURN','NONE'):
+            self.assertIn('KEYBOARDGLOW_REST_' + role, policy)
+            self.assertIn('keyboardglow_restingRole(', native)
+        self.assertIn('keyboardglow_restKeyRole(key, state)', hook)
+        self.assertIn('if (!role)', hook)
+        self.assertIn('[keyTint colorWithAlphaComponent:0.20]', hook)
+
     def test_random_key_color_is_cached_and_shared_with_press_glow(self):
         hook = source('Hooks/KeyboardGlowMain.xm')
         effects = source('Sources/KeyboardGlowEffects.m')
@@ -149,14 +177,20 @@ class KeyboardGlowRegressions(unittest.TestCase):
         self.assertIn('objc_setAssociatedObject(keyView, &keyboardglow_randomColorKey, color', hook)
         self.assertIn('keyboardglow_randomColorKey, color', hook)
         self.assertIn('keyboardglow_colorForKey(key, view)', hook)
-        self.assertIn('keyboardglow_colorForKey(key, pressedKeyView)', hook)
-        self.assertIn('keyboardglow_showGlow(layout, frame, pressedColor)', hook)
+        self.assertIn('keyboardglow_showGlow(layout, origin, tapColor)', hook)
+        touch = hook[hook.index('- (void)touchDownWithKey:'):hook.index('- (void)touchUp:')]
+        self.assertIn('UIColor *tapColor = keyboardglow_randomKeyColor()', touch)
+        self.assertNotIn('keyboardglow_colorForKey(key, pressedKeyView)', touch)
         self.assertIn('keyboardglow_randomColorCache()', hook)
         self.assertIn('identity = [@"name:" stringByAppendingString:keyName]', hook)
         self.assertIn('keyboardglow_randomColorKey, color', hook)
-        self.assertIn('glow.fillColor = [tint colorWithAlphaComponent:0.32].CGColor', effects)
-        self.assertIn('glow.shadowColor = tint.CGColor', effects)
-        self.assertIn('release.duration = 0.24', effects)
+        self.assertIn('keyboardglow_showGlow(layout, origin, tapColor)', hook)
+        self.assertIn('keyboardglow_randomColorCache()', hook)
+        self.assertIn('identity = [@"name:" stringByAppendingString:keyName]', hook)
+        self.assertIn('keyboardglow_restKeyRole', hook)
+        self.assertNotIn('pulse.duration = 1.20', effects)
+        self.assertIn('kCAGradientLayerRadial', effects)
+        self.assertIn('release.duration = 0.28', effects)
         self.assertIn('current.unsignedIntegerValue == generation', effects)
 
     def test_shared_directory_permissions_are_staged_not_postinst_dependent(self):

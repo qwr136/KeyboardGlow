@@ -139,9 +139,19 @@ static void keyboardglow_panelAlert(UIViewController *presenter, NSString *title
         value = @([value boolValue]);
     }
     if (!value) return;
+
     NSError *error = nil;
-    if (!keyboardglow_writePreference(key, value, &error)) {
+    BOOL saved = keyboardglow_writePreference(key, value, &error);
+    if (!saved) {
         keyboardglow_panelAlert(self, @"设置未保存", error.localizedDescription ?: @"请检查配置文件路径和写入权限。");
+    } else if ([key isEqualToString:@"enabled"]) {
+        BOOL enabled = [value boolValue];
+        for (PSSpecifier *item in _specifiers) {
+            NSString *itemKey = [item propertyForKey:@"key"];
+            if (itemKey.length && ![itemKey isEqualToString:@"enabled"]) {
+                [item setProperty:@(enabled) forKey:@"enabled"];
+            }
+        }
     }
     [self reloadSpecifiers];
 }

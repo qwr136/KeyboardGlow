@@ -49,6 +49,15 @@
             <key>defaults</key><string>com.minis.keyboardglow</string>
             <key>default</key><true/>
         </dict>
+        <dict>
+            <key>cell</key><string>PSSwitchCell</string>
+            <key>label</key><string>诊断模式（不记录输入内容）</string>
+            <key>sfIcon</key><string>stethoscope</string>
+            <key>accentColor</key><string>#D26A3A</string>
+            <key>key</key><string>diagnosticsEnabled</string>
+            <key>defaults</key><string>com.minis.keyboardglow</string>
+            <key>default</key><false/>
+        </dict>
     </array>
 </dict>
 </plist>

@@ -38,6 +38,25 @@ static inline bool keyboardglow_parseRGB(const char *s, unsigned length, uint32_
 
 // Renderer evidence: exactly 1 = background on the isolated standard path;
 // exactly 4 = primary glyph. Combined planes and alternative blend forms are not edited.
+enum keyboardglow_resting_key_role {
+    KEYBOARDGLOW_REST_NONE = 0,
+    KEYBOARDGLOW_REST_SHIFT = 1,
+    KEYBOARDGLOW_REST_NUMBER = 2,
+    KEYBOARDGLOW_REST_SPACE = 3,
+    KEYBOARDGLOW_REST_DELETE = 4,
+    KEYBOARDGLOW_REST_RETURN = 5
+};
+
+static inline int keyboardglow_restingRole(int displayType, bool isSpace, bool isNumberPlane,
+                                           bool isDelete, bool isReturn) {
+    if (isSpace) return KEYBOARDGLOW_REST_SPACE;
+    if (displayType == 23) return KEYBOARDGLOW_REST_SHIFT;
+    if (displayType == 3 || isDelete) return KEYBOARDGLOW_REST_DELETE;
+    if (isNumberPlane) return KEYBOARDGLOW_REST_NUMBER;
+    if (isReturn) return KEYBOARDGLOW_REST_RETURN;
+    return KEYBOARDGLOW_REST_NONE;
+}
+
 static inline unsigned keyboardglow_backgroundFlag(unsigned separate, unsigned combined) {
     return (separate & 5u) == 5u && !(combined & 7u) ? 1u : 0u;
 }

@@ -29,6 +29,13 @@ int main(void) {
     }
     assert(!keyboardglow_backgroundFlag(1, 0));
     assert(!keyboardglow_backgroundFlag(4, 0));
+    assert(keyboardglow_restingRole(23, false, false, false, false) == KEYBOARDGLOW_REST_SHIFT);
+    assert(keyboardglow_restingRole(24, false, true, false, false) == KEYBOARDGLOW_REST_NUMBER);
+    assert(keyboardglow_restingRole(7, true, false, false, false) == KEYBOARDGLOW_REST_SPACE);
+    assert(keyboardglow_restingRole(3, false, false, true, false) == KEYBOARDGLOW_REST_DELETE);
+    assert(keyboardglow_restingRole(21, false, false, false, true) == KEYBOARDGLOW_REST_RETURN);
+    assert(keyboardglow_restingRole(22, false, false, false, false) == KEYBOARDGLOW_REST_NONE);
+    assert(keyboardglow_restingRole(8, false, false, false, false) == KEYBOARDGLOW_REST_NONE);
     // Search, Send and Done are labels/actions for the same physical return key.
     assert(keyboardglow_actionMatch(21, 6, 6, true, 6, 7, 9) == 1);
     assert(keyboardglow_actionMatch(21, 7, 7, true, 6, 7, 9) == 1);

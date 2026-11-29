@@ -131,52 +131,70 @@ void keyboardglow_applyKeyAppearance(UIView *key, KeyboardGlowLayers *layers,
     [CATransaction commit];
 }
 
-void keyboardglow_showGlow(UIView *layout, CGRect frame, UIColor *tint) {
-    if (!NSThread.isMainThread || !layout.window || !keyboardglow_canPlaceCap(frame, layout.bounds)) return;
-    keyboardglow_advancePressGeneration(layout);
-    CAShapeLayer *glow = objc_getAssociatedObject(layout, &keyboardglow_pressGlowKey);
-    if (!glow) {
-        glow = [CAShapeLayer layer];
-        glow.name = @"KeyboardGlow.press";
-        glow.zPosition = 10;
-        glow.shadowRadius = 11.0;
-        glow.shadowOpacity = 0.88;
-        glow.shadowOffset = CGSizeZero;
-        glow.lineWidth = 1.8;
+void keyboardglow_showGlow(UIView *layout, CGPoint origin, UIColor *tint) {
+    CGRect bounds = layout.bounds;
+    if (!NSThread.isMainThread || !layout.window || CGRectIsEmpty(bounds) ||
+        !isfinite(origin.x) || !isfinite(origin.y) || !CGRectContainsPoint(bounds, origin)) return;
+    NSUInteger generation = keyboardglow_advancePressGeneration(layout);
+    CAGradientLayer *glow = objc_getAssociatedObject(layout, &keyboardglow_pressGlowKey);
+    if (![glow isKindOfClass:CAGradientLayer.class]) {
+        [glow removeFromSuperlayer];
+        glow = [CAGradientLayer layer];
+        glow.name = @"KeyboardGlow.keyboard-wave";
+        glow.type = kCAGradientLayerRadial;
+        glow.zPosition = 1000;
+        glow.masksToBounds = YES;
         objc_setAssociatedObject(layout, &keyboardglow_pressGlowKey, glow, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if (![tint isKindOfClass:UIColor.class]) {
         tint = [UIColor colorWithHue:(CGFloat)arc4random_uniform(36000) / 36000.0
-                          saturation:0.82 brightness:0.96 alpha:1.0];
+                          saturation:0.86 brightness:0.98 alpha:1.0];
     }
+    CGFloat width = CGRectGetWidth(bounds), height = CGRectGetHeight(bounds);
+    CGPoint center = CGPointMake(MIN(MAX(origin.x - CGRectGetMinX(bounds), 0), width),
+                                 MIN(MAX(origin.y - CGRectGetMinY(bounds), 0), height));
+    CGFloat u = center.x / MAX(width, 1), v = center.y / MAX(height, 1);
+    CGPoint corners[] = {CGPointMake(0,0), CGPointMake(1,0), CGPointMake(0,1), CGPointMake(1,1)};
+    CGPoint end = corners[0]; CGFloat farthest = -1;
+    for (NSUInteger i = 0; i < 4; ++i) {
+        CGFloat dx = (corners[i].x-u)*width, dy = (corners[i].y-v)*height;
+        CGFloat dist = dx*dx + dy*dy;
+        if (dist > farthest) { farthest = dist; end = corners[i]; }
+    }
+    CGFloat dx = end.x-u, dy = end.y-v;
+    CGPoint start = CGPointMake(u + dx*0.025, v + dy*0.025);
+    UIColor *core = [tint colorWithAlphaComponent:0.30];
+    UIColor *middle = [tint colorWithAlphaComponent:0.17];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     [glow removeAllAnimations];
     if (glow.superlayer != layout.layer) [layout.layer addSublayer:glow];
-    glow.frame = frame;
-    CGFloat corner = MIN(9.0, frame.size.height * 0.24);
-    UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(glow.bounds, 1.3, 1.3)
-                                                   cornerRadius:corner];
-    glow.path = path.CGPath;
-    glow.shadowPath = path.CGPath;
-    glow.fillColor = [tint colorWithAlphaComponent:0.32].CGColor;
-    glow.strokeColor = [tint colorWithAlphaComponent:0.96].CGColor;
-    glow.shadowColor = tint.CGColor;
+    glow.frame = bounds;
+    glow.startPoint = CGPointMake(u,v);
+    glow.endPoint = end;
+    glow.colors = @[(__bridge id)core.CGColor, (__bridge id)middle.CGColor, (id)UIColor.clearColor.CGColor];
+    glow.locations = @[@0.0, @0.56, @1.0];
     glow.opacity = 1.0;
     [CATransaction commit];
 
-    CABasicAnimation *press = [CABasicAnimation animationWithKeyPath:@"opacity"];
-    press.fromValue = @0.62;
-    press.toValue = @1.0;
-    press.duration = 0.07;
-    press.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-    [glow addAnimation:press forKey:@"KeyboardGlow.press"];
+    CAKeyframeAnimation *wave = [CAKeyframeAnimation animationWithKeyPath:@"endPoint"];
+    wave.values = @[[NSValue valueWithCGPoint:start], [NSValue valueWithCGPoint:end]];
+    wave.keyTimes = @[@0, @1];
+    wave.duration = 0.42;
+    wave.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    [glow addAnimation:wave forKey:@"KeyboardGlow.wave"];
+    CABasicAnimation *bloom = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    bloom.fromValue = @0.92; bloom.toValue = @0.68; bloom.duration = 0.48;
+    bloom.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    [glow addAnimation:bloom forKey:@"KeyboardGlow.bloom"];
+    (void)generation;
 }
 
 void keyboardglow_endGlow(UIView *layout, BOOL fade) {
     if (!NSThread.isMainThread) return;
-    CAShapeLayer *glow = objc_getAssociatedObject(layout, &keyboardglow_pressGlowKey);
-    if (!glow) return;
+    CALayer *base = objc_getAssociatedObject(layout, &keyboardglow_pressGlowKey);
+    if (![base isKindOfClass:CAGradientLayer.class]) return;
+    CAGradientLayer *glow = (CAGradientLayer *)base;
     NSUInteger generation = keyboardglow_advancePressGeneration(layout);
     if (!fade || UIAccessibilityIsReduceMotionEnabled() || !layout.window) {
         [glow removeAllAnimations];
@@ -184,31 +202,21 @@ void keyboardglow_endGlow(UIView *layout, BOOL fade) {
         objc_setAssociatedObject(layout, &keyboardglow_pressGlowKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return;
     }
-    CALayer *presentation = glow.presentationLayer;
-    float start = presentation ? presentation.opacity : glow.opacity;
-    if (start <= 0.01) {
-        [glow removeAllAnimations];
-        [glow removeFromSuperlayer];
-        objc_setAssociatedObject(layout, &keyboardglow_pressGlowKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        return;
-    }
+    float start = glow.presentationLayer ? glow.presentationLayer.opacity : glow.opacity;
     [glow removeAllAnimations];
     CABasicAnimation *release = [CABasicAnimation animationWithKeyPath:@"opacity"];
-    release.fromValue = @(start);
-    release.toValue = @0;
-    release.duration = 0.24;
+    release.fromValue = @(start); release.toValue = @0; release.duration = 0.28;
     release.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
     [CATransaction begin];
     [CATransaction setCompletionBlock:^{
         NSNumber *current = objc_getAssociatedObject(layout, &keyboardglow_pressGenerationKey);
-        CAShapeLayer *active = objc_getAssociatedObject(layout, &keyboardglow_pressGlowKey);
-        if (current.unsignedIntegerValue == generation && active == glow) {
+        if (current.unsignedIntegerValue == generation &&
+            objc_getAssociatedObject(layout, &keyboardglow_pressGlowKey) == glow) {
             [glow removeFromSuperlayer];
             objc_setAssociatedObject(layout, &keyboardglow_pressGlowKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
     }];
-    [CATransaction setDisableActions:YES];
-    glow.opacity = 0;
+    [CATransaction setDisableActions:YES]; glow.opacity = 0;
     [CATransaction setDisableActions:NO];
     [glow addAnimation:release forKey:@"KeyboardGlow.release"];
     [CATransaction commit];
