@@ -92,9 +92,11 @@ class KeyboardGlowRegressions(unittest.TestCase):
         self.assertIn('keyboardglow_parseRGBA(', panel)
         self.assertIn('keyboardglow_parseRGBA(', policy)
         self.assertIn('rgba & 0xff', style)
-        self.assertIn('removeObjectForKey:@"searchColor"', prefs)
-        self.assertIn('removeObjectForKey:@"doneColor"', prefs)
         self.assertIn('keyboardglow_hasValueForKey:@"returnColor"', source('Hooks/KeyboardGlowMain.xm'))
+        self.assertIn('stored[@"searchColor"]', panel)
+        self.assertIn('stored[@"doneColor"]', panel)
+        self.assertNotIn('removeObjectForKey:@"searchColor"', prefs)
+        self.assertNotIn('removeObjectForKey:@"doneColor"', prefs)
 
     def test_return_key_action_aliases_and_shared_color(self):
         plist = plistlib.loads((ROOT/'KeyboardGlowPrefs/Resources/KeyboardGlowRoot.plist').read_bytes())
@@ -105,6 +107,8 @@ class KeyboardGlowRegressions(unittest.TestCase):
         hook = source('Hooks/KeyboardGlowMain.xm')
         self.assertIn('UIReturnKeySearch, UIReturnKeySend, UIReturnKeyDone', hook)
         self.assertIn('if (role) color = keyboardglow_returnColor', hook)
+        self.assertIn('objc_setAssociatedObject(view, &keyboardglow_effectiveColorKey, color', hook)
+        self.assertIn('objc_getAssociatedObject(pressedKeyView, &keyboardglow_effectiveColorKey)', hook)
         native = source('tests/keyboardglow_policy.c')
         self.assertIn('keyboardglow_actionMatch(21, 6, 6, true, 6, 7, 9) == 1', native)
         self.assertIn('keyboardglow_actionMatch(21, 7, 7, true, 6, 7, 9) == 1', native)
@@ -126,18 +130,14 @@ class KeyboardGlowRegressions(unittest.TestCase):
         paths = source('Sources/KeyboardGlowPaths.h')
         prefs = source('Sources/KeyboardGlowPreferences.h')
         hook = source('Hooks/KeyboardGlowMain.xm')
-        postinst = (ROOT/'layout/DEBIAN/postinst').read_text(encoding='utf-8')
-        snapshot = plistlib.loads((ROOT/'layout/Library/KeyboardGlow/seed.plist').read_bytes())
+        seed = plistlib.loads((ROOT/'layout/Library/KeyboardGlow/seed.plist').read_bytes())
         self.assertIn('keyboardglow_resourcePath(@"/Library/KeyboardGlow/shared.plist")', paths)
         self.assertLess(prefs.index('keyboardglow_sharedSnapshotPath()'), prefs.index('keyboardglow_preferencesPath()'))
         self.assertIn('keyboardglow_writeSharedSnapshot(values, &localError)', prefs)
         self.assertIn('NSFilePosixPermissions:@0777', prefs)
         self.assertIn('chmod(path.fileSystemRepresentation, 0644)', prefs)
-        self.assertEqual(snapshot['_keyboardglowSnapshotFormat'], 1)
-        self.assertEqual(snapshot['preferences'], {})
-        self.assertIn('${JB_ROOT_PATH:-}', postinst)
-        self.assertIn('chmod 0777 "$DIR"', postinst)
-        self.assertIn('cp "$PREFS" "$SNAPSHOT"', postinst)
+        self.assertEqual(seed['_keyboardglowSnapshotFormat'], 1)
+        self.assertEqual(seed['preferences'], {})
         self.assertIn('keyboardglow_reload]', hook)
         self.assertIn('keyboardglow_scheduleInstallRetries();', hook)
 
@@ -159,35 +159,17 @@ class KeyboardGlowRegressions(unittest.TestCase):
         self.assertIn('release.duration = 0.24', effects)
         self.assertIn('current.unsignedIntegerValue == generation', effects)
 
-    def test_postinst_preserves_shared_configuration_and_sets_permissions(self):
-        import os
-        import stat
-        import subprocess
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(d) / '.jbroot-test'
-            shared = root/'Library/KeyboardGlow/shared.plist'
-            seed = root/'Library/KeyboardGlow/seed.plist'
-            shared.parent.mkdir(parents=True)
-            seed.write_bytes((ROOT/'layout/Library/KeyboardGlow/seed.plist').read_bytes())
-            marker = b'old-user-snapshot-must-survive-upgrade'
-            shared.write_bytes(marker)
-            shared.parent.chmod(0o755)
-            subprocess.run(['/bin/sh', str(ROOT/'layout/DEBIAN/postinst')],
-                           env={**os.environ, 'JB_ROOT_PATH':str(root)},
-                           check=True, timeout=20)
-            self.assertEqual(shared.read_bytes(), marker)
-            self.assertEqual(stat.S_IMODE(shared.parent.stat().st_mode), 0o777)
-            self.assertEqual(stat.S_IMODE(shared.stat().st_mode), 0o644)
-            self.assertFalse(seed.exists())
-
-            fresh = Path(d) / '.jbroot-fresh'
-            fresh_dir = fresh/'Library/KeyboardGlow'
-            fresh_dir.mkdir(parents=True)
-            shutil.copy(ROOT/'layout/Library/KeyboardGlow/seed.plist', fresh_dir/'seed.plist')
-            subprocess.run(['/bin/sh', str(ROOT/'layout/DEBIAN/postinst')],
-                           env={**os.environ, 'JB_ROOT_PATH':str(fresh)},
-                           check=True, timeout=20)
-            initial = plistlib.loads((fresh_dir/'shared.plist').read_bytes())
-            self.assertEqual(initial['_keyboardglowSnapshotFormat'], 1)
-            self.assertEqual(initial['preferences'], {})
-            self.assertFalse((fresh_dir/'seed.plist').exists())
+    def test_shared_directory_permissions_are_staged_not_postinst_dependent(self):
+        makefile = (ROOT/'Makefile').read_text(encoding='utf-8')
+        self.assertIn('internal-stage::', makefile)
+        self.assertIn('chmod 0777 "$(THEOS_STAGING_DIR)/Library/KeyboardGlow"', makefile)
+        self.assertNotIn('after-stage::', makefile)
+        self.assertTrue((ROOT/'layout/Library/KeyboardGlow/seed.plist').is_file())
+        self.assertFalse((ROOT/'layout/DEBIAN/postinst').exists())
+        paths = source('Sources/KeyboardGlowPaths.h')
+        prefs = source('Sources/KeyboardGlowPreferences.h')
+        controller = source('KeyboardGlowPrefs/KeyboardGlowRootListController.m')
+        self.assertIn('keyboardglow_resourcePath(@"/Library/KeyboardGlow/shared.plist")', paths)
+        self.assertIn('keyboardglow_seedSharedSnapshotIfNeeded(&snapshotError)', controller)
+        self.assertIn('chmod(path.fileSystemRepresentation, 0644)', prefs)
+        self.assertIn('NSFileProtectionKey:NSFileProtectionNone', prefs)

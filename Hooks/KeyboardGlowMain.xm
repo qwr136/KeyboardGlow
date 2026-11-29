@@ -23,7 +23,7 @@ static NSHashTable<UIView *> *keyboardglow_layouts;
 static BOOL keyboardglow_enabled, keyboardglow_glowEnabled;
 static NSString *keyboardglow_spaceTitle;
 static UIColor *keyboardglow_returnColor;
-static char keyboardglow_stateKey, keyboardglow_layersKey, keyboardglow_randomColorKey;
+static char keyboardglow_stateKey, keyboardglow_layersKey, keyboardglow_randomColorKey, keyboardglow_effectiveColorKey;
 
 static BOOL keyboardglow_matches(id obj, SEL sel, const char *type) {
     return obj && keyboardglow_signature(class_getInstanceMethod(object_getClass(obj), sel), type, NULL, 0);
@@ -135,6 +135,7 @@ static void keyboardglow_styleCap(UIView *view) {
             state.keyboardglow_returnEnabled, UIReturnKeySearch, UIReturnKeySend, UIReturnKeyDone);
         if (role) color = keyboardglow_returnColor;
     }
+    objc_setAssociatedObject(view, &keyboardglow_effectiveColorKey, color, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     KeyboardGlowLayers *layers = objc_getAssociatedObject(view, &keyboardglow_layersKey);
     if ((!title && !color) || !keyboardglow_backgroundFlag(layers.keyboardglow_separate, layers.keyboardglow_combined)) {
         keyboardglow_restoreKey(view);
@@ -304,7 +305,9 @@ static void keyboardglow_refreshConfiguration(void) {
         }
     }
     if (keyboardglow_canPlaceCap(frame, layout.bounds)) {
-        UIColor *pressedColor = keyboardglow_colorForKey(key, pressedKeyView);
+        UIColor *pressedColor = pressedKeyView
+            ? (objc_getAssociatedObject(pressedKeyView, &keyboardglow_effectiveColorKey) ?: keyboardglow_colorForKey(key, pressedKeyView))
+            : keyboardglow_colorForKey(key, nil);
         keyboardglow_showGlow(layout, frame, pressedColor);
     } else keyboardglow_endGlow(layout, NO);
 }

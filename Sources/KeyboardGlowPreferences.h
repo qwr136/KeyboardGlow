@@ -18,9 +18,9 @@ static inline NSDictionary *keyboardglow_readPreferences(void) {
         NSNumber *format = shared[@"_keyboardglowSnapshotFormat"];
         NSDictionary *payload = shared[@"preferences"];
         if ([format isKindOfClass:NSNumber.class] && format.integerValue == 1 &&
-            [payload isKindOfClass:NSDictionary.class]) return payload;
-        // Accept an early bare-dictionary snapshot, if one exists.
-        if (!format && !payload) return shared;
+            [payload isKindOfClass:NSDictionary.class] && payload.count) return payload;
+        // A packaged empty seed is replaced from Settings' authoritative plist on first open.
+        if (!format && !payload && shared.count) return shared;
     }
     NSString *path = keyboardglow_preferencesPath();
     NSDictionary *values = path.length ? [NSDictionary dictionaryWithContentsOfFile:path] : nil;
@@ -65,6 +65,29 @@ static inline BOOL keyboardglow_writeSharedSnapshot(NSDictionary *preferences, N
     return YES;
 }
 
+// PreferenceBundle calls this on entry: seed a missing/empty packaged snapshot from
+// its readable authoritative plist, but never replace a non-empty app-host update.
+static inline BOOL keyboardglow_seedSharedSnapshotIfNeeded(NSError **error) {
+    NSString *path = keyboardglow_sharedSnapshotPath();
+    NSDictionary *shared = path.length ? [NSDictionary dictionaryWithContentsOfFile:path] : nil;
+    if ([shared isKindOfClass:NSDictionary.class]) {
+        NSNumber *format = shared[@"_keyboardglowSnapshotFormat"];
+        NSDictionary *payload = shared[@"preferences"];
+        if ([format isKindOfClass:NSNumber.class] && format.integerValue == 1 &&
+            [payload isKindOfClass:NSDictionary.class] && payload.count) return YES;
+        if (!format && !payload && shared.count) return YES;
+    }
+    // The Settings host is the only process that may be able to read the mobile plist.
+    // Prefer it when the staged seed is empty, so upgrades preserve prior user choices.
+    NSString *mobilePath = keyboardglow_preferencesPath();
+    NSDictionary *mobile = mobilePath.length ? [NSDictionary dictionaryWithContentsOfFile:mobilePath] : nil;
+    NSDictionary *preferences = [mobile isKindOfClass:NSDictionary.class] ? mobile : keyboardglow_readPreferences();
+    if (!keyboardglow_writeSharedSnapshot(preferences, error)) return NO;
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+        (__bridge CFStringRef)KeyboardGlowPreferencesChanged, NULL, NULL, true);
+    return YES;
+}
+
 // The PreferenceBundle is the sole writer of the authoritative mobile preference plist.
 static inline BOOL keyboardglow_writePreference(NSString *key, id value, NSError **error) {
     NSString *path = keyboardglow_preferencesPath();
@@ -90,11 +113,7 @@ static inline BOOL keyboardglow_writePreference(NSString *key, id value, NSError
     }
     if (value) values[key] = value;
     else [values removeObjectForKey:key];
-    // Search/Send/Done are the same physical Return key in this UI.
-    if ([key isEqualToString:@"returnColor"]) {
-        [values removeObjectForKey:@"searchColor"];
-        [values removeObjectForKey:@"doneColor"];
-    }
+    // returnColor takes precedence; legacy split values remain intact for reversible rollback.
     NSError *localError = nil;
     if (![manager createDirectoryAtPath:path.stringByDeletingLastPathComponent
              withIntermediateDirectories:YES attributes:nil error:&localError]) {

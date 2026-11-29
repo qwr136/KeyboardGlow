@@ -26,3 +26,8 @@ include $(THEOS_MAKE_PATH)/tweak.mk
 
 SUBPROJECTS += KeyboardGlowPrefs
 include $(THEOS_MAKE_PATH)/aggregate.mk
+
+# Sandboxed keyboard hosts need to atomically read Settings' snapshot through
+# jbroot(). Apply mode after Theos has rsynced layout into the package staging tree.
+internal-stage::
+	@if [ -d "$(THEOS_STAGING_DIR)/Library/KeyboardGlow" ]; then chmod 0777 "$(THEOS_STAGING_DIR)/Library/KeyboardGlow"; fi

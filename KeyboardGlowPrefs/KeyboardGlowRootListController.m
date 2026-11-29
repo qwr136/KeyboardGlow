@@ -81,6 +81,10 @@ static void keyboardglow_panelAlert(UIViewController *presenter, NSString *title
 - (NSMutableArray *)specifiers {
     if (!_specifiers) {
         _specifiers = [[self loadSpecifiersFromPlistName:@"KeyboardGlowRoot" target:self] mutableCopy];
+        NSError *snapshotError = nil;
+        if (!keyboardglow_seedSharedSnapshotIfNeeded(&snapshotError) && snapshotError) {
+            NSLog(@"[KeyboardGlow] shared settings snapshot unavailable: %@", snapshotError.domain);
+        }
         BOOL enabled = NO;
         for (PSSpecifier *spec in _specifiers) {
             if ([[spec propertyForKey:@"key"] isEqualToString:@"enabled"]) {
