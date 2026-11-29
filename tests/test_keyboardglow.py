@@ -254,6 +254,7 @@ class KeyboardGlowRegressions(unittest.TestCase):
         plist = plistlib.loads((ROOT/'KeyboardGlowPrefs/Resources/KeyboardGlowRoot.plist').read_bytes())
         button, = [row for row in plist['items'] if row.get('cell') == 'PSButtonCell']
         self.assertEqual(button['action'], 'keyboardglow_exportDiagnosticLog:')
+        self.assertFalse(any(row.get('id') == 'keyboardglow_diagnosticLogPath' for row in plist['items']))
         self.assertIn('keyboardglow_resourcePath(@"/Library/KeyboardGlow/diagnostics.log")', paths)
         self.assertIn('open(path.fileSystemRepresentation, O_WRONLY | O_CREAT | O_APPEND, 0666)', hook)
         self.assertIn('flock(fd, LOCK_EX)', hook)

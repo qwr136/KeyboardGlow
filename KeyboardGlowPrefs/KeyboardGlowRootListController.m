@@ -81,11 +81,6 @@ static void keyboardglow_panelAlert(UIViewController *presenter, NSString *title
 - (NSMutableArray *)specifiers {
     if (!_specifiers) {
         _specifiers = [[self loadSpecifiersFromPlistName:@"KeyboardGlowRoot" target:self] mutableCopy];
-        NSString *diagnosticPath = keyboardglow_diagnosticLogPath() ?: @"<路径不可用>";
-        for (PSSpecifier *spec in _specifiers) {
-            if ([[spec propertyForKey:@"id"] isEqualToString:@"keyboardglow_diagnosticLogPath"])
-                [spec setProperty:diagnosticPath forKey:@"label"];
-        }
         NSError *snapshotError = nil;
         if (!keyboardglow_seedSharedSnapshotIfNeeded(&snapshotError) && snapshotError) {
             NSLog(@"[KeyboardGlow] shared settings snapshot unavailable: %@", snapshotError.domain);
