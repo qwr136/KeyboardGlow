@@ -21,6 +21,7 @@
 @property(nonatomic, weak) UIView *keyboardglow_keyView;
 @property(nonatomic, weak) UIView *keyboardglow_layout;
 @property(nonatomic, strong) CALayer *keyboardglow_tint;
+@property(nonatomic) BOOL keyboardglow_isLayoutFallback;
 @end
 @implementation KeyboardGlowPressedTint
 @end
@@ -34,6 +35,7 @@
 static char keyboardglow_appearanceKey;
 static char keyboardglow_pressedTintKey;
 static char keyboardglow_pressedTintSetKey;
+static char keyboardglow_pressedLayoutTintKey;
 
 unsigned keyboardglow_spaceAppearanceState(UIView *keyView) {
     KeyboardGlowKeyAppearance *a = objc_getAssociatedObject(keyView, &keyboardglow_appearanceKey);
@@ -182,6 +184,9 @@ static void keyboardglow_removePressedTint(KeyboardGlowPressedTint *state) {
     if (keyView && objc_getAssociatedObject(keyView,&keyboardglow_pressedTintKey)==state)
         objc_setAssociatedObject(keyView,&keyboardglow_pressedTintKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     UIView *layout=state.keyboardglow_layout;
+    if (state.keyboardglow_isLayoutFallback &&
+        objc_getAssociatedObject(layout,&keyboardglow_pressedLayoutTintKey)==state)
+        objc_setAssociatedObject(layout,&keyboardglow_pressedLayoutTintKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     KeyboardGlowPressedTintSet *set=objc_getAssociatedObject(layout,&keyboardglow_pressedTintSetKey);
     [set.keyboardglow_active removeObjectIdenticalTo:state];
     if (!set.keyboardglow_active.count)
@@ -242,26 +247,78 @@ BOOL keyboardglow_showPressedKey(UIView *layout, UIView *keyView,
     return YES;
 }
 
-void keyboardglow_fadePressedKey(UIView *keyView) {
-    if (!NSThread.isMainThread || !keyView) return;
-    KeyboardGlowPressedTint *state=objc_getAssociatedObject(keyView,&keyboardglow_pressedTintKey);
-    CALayer *tint=state.keyboardglow_tint;
-    if (!state || !tint || tint.superlayer!=keyView.layer) { keyboardglow_removePressedTint(state); return; }
-    float visible=tint.presentationLayer ? tint.presentationLayer.opacity : tint.opacity;
+BOOL keyboardglow_showPressedFrame(UIView *layout, CGRect frame, UIColor *color, const char **reason) {
+    if (reason) *reason = "pressed-key-frame-invalid";
+    if (!NSThread.isMainThread || !layout.window || ![color isKindOfClass:UIColor.class] ||
+        !keyboardglow_canPlaceCap(frame, layout.bounds)) return NO;
+    KeyboardGlowPressedTint *old = objc_getAssociatedObject(layout, &keyboardglow_pressedLayoutTintKey);
+    if (old) keyboardglow_removePressedTint(old);
+    CALayer *tint = [CALayer layer];
+    tint.name = @"KeyboardGlow.pressed-key-frame-fallback";
+    tint.frame = frame;
+    tint.backgroundColor = color.CGColor;
+    tint.opacity = 0.20;
+    CAShapeLayer *mask = [CAShapeLayer layer];
+    mask.frame = tint.bounds;
+    mask.path = [UIBezierPath bezierPathWithRoundedRect:mask.bounds
+                                           cornerRadius:MIN(9.0, mask.bounds.size.height * 0.24)].CGPath;
+    tint.mask = mask;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    [layout.layer addSublayer:tint];
+    [CATransaction commit];
+    KeyboardGlowPressedTint *state = [KeyboardGlowPressedTint new];
+    state.keyboardglow_layout = layout;
+    state.keyboardglow_tint = tint;
+    state.keyboardglow_isLayoutFallback = YES;
+    objc_setAssociatedObject(layout, &keyboardglow_pressedLayoutTintKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    KeyboardGlowPressedTintSet *set = objc_getAssociatedObject(layout, &keyboardglow_pressedTintSetKey);
+    if (!set) {
+        set = [KeyboardGlowPressedTintSet new];
+        set.keyboardglow_active = [NSMutableArray array];
+        objc_setAssociatedObject(layout, &keyboardglow_pressedTintSetKey, set, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    while (set.keyboardglow_active.count >= 8) keyboardglow_removePressedTint(set.keyboardglow_active.firstObject);
+    [set.keyboardglow_active addObject:state];
+    if (reason) *reason = "pressed-key-frame-fallback-applied";
+    return YES;
+}
+
+static void keyboardglow_fadePressedTintState(KeyboardGlowPressedTint *state) {
+    CALayer *tint = state.keyboardglow_tint;
+    if (!state || !tint) return;
+    UIView *keyView = state.keyboardglow_keyView;
+    if (!state.keyboardglow_isLayoutFallback && (!keyView || tint.superlayer != keyView.layer)) {
+        keyboardglow_removePressedTint(state);
+        return;
+    }
+    float visible = tint.presentationLayer ? tint.presentationLayer.opacity : tint.opacity;
     [tint removeAllAnimations];
-    CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"opacity"];
-    const CFTimeInterval maximumFadeDuration=1.8;
-    fade.fromValue=@(visible); fade.toValue=@0; fade.duration=maximumFadeDuration;
-    fade.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    const CFTimeInterval maximumFadeDuration = 1.8;
+    fade.fromValue = @(visible); fade.toValue = @0; fade.duration = maximumFadeDuration;
+    fade.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
     [CATransaction begin];
     [CATransaction setCompletionBlock:^{
-        if (objc_getAssociatedObject(keyView,&keyboardglow_pressedTintKey)==state)
+        if (state.keyboardglow_isLayoutFallback) keyboardglow_removePressedTint(state);
+        else if (objc_getAssociatedObject(keyView, &keyboardglow_pressedTintKey) == state)
             keyboardglow_removePressedTint(state);
     }];
-    [CATransaction setDisableActions:YES]; tint.opacity=0;
+    [CATransaction setDisableActions:YES]; tint.opacity = 0;
     [CATransaction setDisableActions:NO];
     [tint addAnimation:fade forKey:@"KeyboardGlow.pressed-key-fade"];
     [CATransaction commit];
+}
+
+void keyboardglow_fadeLatestPressedKey(UIView *layout) {
+    KeyboardGlowPressedTintSet *set=objc_getAssociatedObject(layout,&keyboardglow_pressedTintSetKey);
+    KeyboardGlowPressedTint *state=set.keyboardglow_active.lastObject;
+    if (state) keyboardglow_fadePressedTintState(state);
+}
+
+void keyboardglow_fadePressedKey(UIView *keyView) {
+    if (!NSThread.isMainThread || !keyView) return;
+    keyboardglow_fadePressedTintState(objc_getAssociatedObject(keyView,&keyboardglow_pressedTintKey));
 }
 
 void keyboardglow_endGlow(UIView *layout, BOOL clearAll) {

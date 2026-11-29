@@ -15,7 +15,10 @@ FOUNDATION_EXPORT void keyboardglow_restoreKey(UIView *key);
 FOUNDATION_EXPORT BOOL keyboardglow_showPressedKey(UIView *layout, UIView *keyView,
                                                        KeyboardGlowLayers *layers, UIColor *color,
                                                        const char **reason);
+FOUNDATION_EXPORT BOOL keyboardglow_showPressedFrame(UIView *layout, CGRect keyFrameInLayout,
+                                                        UIColor *color, const char **reason);
 FOUNDATION_EXPORT void keyboardglow_fadePressedKey(UIView *keyView);
+FOUNDATION_EXPORT void keyboardglow_fadeLatestPressedKey(UIView *layout);
 FOUNDATION_EXPORT void keyboardglow_endGlow(UIView *layout, BOOL clearAll);
 // Bitmask only: 1=custom label exists, 2=attached, 4=label/key visible in window,
 // 8=current original glyph is in the key layer with contents, 16=glyph hidden. No text.
