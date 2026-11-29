@@ -13,7 +13,8 @@ FOUNDATION_EXPORT void keyboardglow_applyKeyAppearance(UIView *key, KeyboardGlow
                                                         NSString *title, UIColor *color);
 FOUNDATION_EXPORT void keyboardglow_restoreKey(UIView *key);
 FOUNDATION_EXPORT BOOL keyboardglow_showPressedKey(UIView *layout, UIView *keyView,
-                                                       KeyboardGlowLayers *layers, UIColor *color);
+                                                       KeyboardGlowLayers *layers, UIColor *color,
+                                                       const char **reason);
 FOUNDATION_EXPORT void keyboardglow_fadePressedKey(UIView *keyView);
 FOUNDATION_EXPORT void keyboardglow_endGlow(UIView *layout, BOOL clearAll);
 // Bitmask only: 1=custom label exists, 2=attached, 4=label/key visible in window,

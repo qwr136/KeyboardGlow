@@ -189,17 +189,23 @@ static void keyboardglow_removePressedTint(KeyboardGlowPressedTint *state) {
 }
 
 BOOL keyboardglow_showPressedKey(UIView *layout, UIView *keyView,
-                                  KeyboardGlowLayers *layers, UIColor *color) {
-    if (!NSThread.isMainThread || !layout.window || !keyView.window || layout.window!=keyView.window ||
-        ![keyView isDescendantOfView:layout] || !layers || ![color isKindOfClass:UIColor.class]) return NO;
+                                  KeyboardGlowLayers *layers, UIColor *color, const char **reason) {
+    if (reason) *reason="unknown";
+    if (!NSThread.isMainThread) { if (reason) *reason="not-main-thread"; return NO; }
+    if (!layout.window || !keyView.window || layout.window!=keyView.window ||
+        ![keyView isDescendantOfView:layout]) { if (reason) *reason="key-view-outside-layout"; return NO; }
+    if (!layers || ![color isKindOfClass:UIColor.class]) { if (reason) *reason="layers-or-color-missing"; return NO; }
     CALayer *root=keyView.layer, *background=layers.keyboardglow_background, *glyph=layers.keyboardglow_glyph;
     if (!background || !glyph || background==glyph || background.superlayer!=root || glyph.superlayer!=root ||
         !background.contents || !keyboardglow_backgroundFlag(layers.keyboardglow_separate,layers.keyboardglow_combined) ||
         !CATransform3DIsIdentity(background.transform) || !CATransform3DIsIdentity(glyph.transform) ||
-        !keyboardglow_canPlaceCap(background.frame,root.bounds)) return NO;
+        !keyboardglow_canPlaceCap(background.frame,root.bounds)) { if (reason) *reason="render-layers-not-separate-or-valid"; return NO; }
     NSUInteger bgIndex=[root.sublayers indexOfObjectIdenticalTo:background];
     NSUInteger glyphIndex=[root.sublayers indexOfObjectIdenticalTo:glyph];
-    if (bgIndex==NSNotFound || glyphIndex==NSNotFound || bgIndex>=glyphIndex) return NO;
+    if (bgIndex==NSNotFound || glyphIndex==NSNotFound || bgIndex>=glyphIndex) {
+        if (reason) *reason="render-layer-order-invalid";
+        return NO;
+    }
     KeyboardGlowPressedTint *old=objc_getAssociatedObject(keyView,&keyboardglow_pressedTintKey);
     if (old) keyboardglow_removePressedTint(old);
 
@@ -232,6 +238,7 @@ BOOL keyboardglow_showPressedKey(UIView *layout, UIView *keyView,
         objc_setAssociatedObject(layout,&keyboardglow_pressedTintSetKey,set,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
     while (set.keyboardglow_active.count>=8) keyboardglow_removePressedTint(set.keyboardglow_active.firstObject);
     [set.keyboardglow_active addObject:state];
+    if (reason) *reason="pressed-key-background-changed";
     return YES;
 }
 
