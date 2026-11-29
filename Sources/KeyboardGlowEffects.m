@@ -8,15 +8,53 @@
 
 @interface KeyboardGlowKeyAppearance : NSObject
 @property(nonatomic, weak) CALayer *keyboardglow_originalGlyph;
+@property(nonatomic, strong) NSHashTable<CALayer *> *keyboardglow_hiddenGlyphs;
 @property(nonatomic, strong) UILabel *keyboardglow_title;
 @property(nonatomic, strong) CALayer *keyboardglow_tint;
 @end
 @implementation KeyboardGlowKeyAppearance
 @end
 
+@interface KeyboardGlowPressState : NSObject
+@property(nonatomic, weak) UIView *keyboardglow_keyView;
+@property(nonatomic, strong) CALayer *keyboardglow_fill;
+@property(nonatomic, strong) CALayer *keyboardglow_aura;
+@end
+@implementation KeyboardGlowPressState
+@end
+
 static char keyboardglow_appearanceKey;
 static char keyboardglow_pressGlowKey;
 static char keyboardglow_pressGenerationKey;
+
+unsigned keyboardglow_spaceAppearanceState(UIView *keyView) {
+    KeyboardGlowKeyAppearance *a = objc_getAssociatedObject(keyView, &keyboardglow_appearanceKey);
+    if (!a) return 0;
+    unsigned state = 0;
+    UILabel *label = a.keyboardglow_title;
+    CALayer *glyph = a.keyboardglow_originalGlyph;
+    if (label) state |= 1u;
+    if (label.superview == keyView) state |= 2u;
+    if (label && !label.hidden && label.alpha > 0.01 && keyView.window &&
+        !keyView.hidden && keyView.alpha > 0.01 && label.window == keyView.window) state |= 4u;
+    if (glyph && glyph.superlayer == keyView.layer && glyph.contents) state |= 8u;
+    if (glyph.hidden) state |= 16u;
+    return state;
+}
+
+BOOL keyboardglow_preserveSpaceLabelForRedraw(UIView *keyView) {
+    if (!NSThread.isMainThread || !keyView) return NO;
+    KeyboardGlowKeyAppearance *a = objc_getAssociatedObject(keyView, &keyboardglow_appearanceKey);
+    UILabel *label = a.keyboardglow_title;
+    if (!a || !label || label.superview != keyView || label.hidden || label.alpha <= 0.01) return NO;
+    CALayer *glyph = a.keyboardglow_originalGlyph;
+    if (glyph) {
+        if (!a.keyboardglow_hiddenGlyphs) a.keyboardglow_hiddenGlyphs = [NSHashTable weakObjectsHashTable];
+        [a.keyboardglow_hiddenGlyphs addObject:glyph];
+        glyph.hidden = YES;
+    }
+    return YES;
+}
 
 static NSUInteger keyboardglow_advancePressGeneration(UIView *layout) {
     NSUInteger generation = [objc_getAssociatedObject(layout, &keyboardglow_pressGenerationKey) unsignedIntegerValue] + 1;
@@ -27,8 +65,8 @@ static NSUInteger keyboardglow_advancePressGeneration(UIView *layout) {
 static void keyboardglow_clearTitle(KeyboardGlowKeyAppearance *a) {
     [a.keyboardglow_title removeFromSuperview];
     a.keyboardglow_title = nil;
-    // Acquire only a visible glyph. Don't retain or edit its image or backing store.
-    a.keyboardglow_originalGlyph.hidden = NO;
+    for (CALayer *glyph in a.keyboardglow_hiddenGlyphs.allObjects) glyph.hidden = NO;
+    [a.keyboardglow_hiddenGlyphs removeAllObjects];
     a.keyboardglow_originalGlyph = nil;
 }
 
@@ -74,8 +112,9 @@ void keyboardglow_applyKeyAppearance(UIView *key, KeyboardGlowLayers *layers,
     }
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    if (a.keyboardglow_originalGlyph != glyph || !title.length || !glyph.contents) keyboardglow_clearTitle(a);
-    if (title.length && glyph.contents && (glyph == a.keyboardglow_originalGlyph || !glyph.hidden) &&
+    if (!title.length || !glyph.contents) keyboardglow_clearTitle(a);
+    BOOL pluginOwnsHiddenGlyph = [a.keyboardglow_hiddenGlyphs containsObject:glyph];
+    if (title.length && glyph.contents && (pluginOwnsHiddenGlyph || !glyph.hidden) &&
         keyboardglow_canReplaceGlyph(layers.keyboardglow_separate, layers.keyboardglow_combined)) {
         if (!a.keyboardglow_title) {
             UILabel *label = [UILabel new];
@@ -93,6 +132,8 @@ void keyboardglow_applyKeyAppearance(UIView *key, KeyboardGlowLayers *layers,
         label.font = [UIFont systemFontOfSize:MIN(15.0, bg.frame.size.height * 0.45)];
         label.textColor = UIColor.labelColor;
         label.text = title;
+        if (!a.keyboardglow_hiddenGlyphs) a.keyboardglow_hiddenGlyphs = [NSHashTable weakObjectsHashTable];
+        [a.keyboardglow_hiddenGlyphs addObject:glyph];
         a.keyboardglow_originalGlyph = glyph;
         glyph.hidden = YES;
     }
@@ -131,123 +172,166 @@ void keyboardglow_applyKeyAppearance(UIView *key, KeyboardGlowLayers *layers,
     [CATransaction commit];
 }
 
-void keyboardglow_showGlow(UIView *layout, CGPoint origin, UIColor *tint) {
-    CGRect bounds = layout.bounds;
-    if (!NSThread.isMainThread || !layout.window || CGRectIsEmpty(bounds) ||
-        !isfinite(origin.x) || !isfinite(origin.y) || !CGRectContainsPoint(bounds, origin)) return;
+BOOL keyboardglow_showGlow(UIView *layout, UIView *keyView,
+                           KeyboardGlowLayers *layers, CGPoint pointInLayout,
+                           NSArray<NSValue *> *neighborFramesInLayout,
+                           BOOL neighborGeometryComplete, BOOL *gapAuraApplied,
+                           UIColor *tint) {
+    if (gapAuraApplied) *gapAuraApplied = NO;
+    if (!NSThread.isMainThread || !layout.window || !keyView.window ||
+        keyView.window != layout.window || ![keyView isDescendantOfView:layout] ||
+        !layers || ![tint isKindOfClass:UIColor.class]) return NO;
+    CALayer *root = keyView.layer;
+    CALayer *bg = layers.keyboardglow_background;
+    CALayer *glyph = layers.keyboardglow_glyph;
+    if (!keyboardglow_backgroundFlag(layers.keyboardglow_separate, layers.keyboardglow_combined) ||
+        !bg || !glyph || bg == glyph || bg.superlayer != root || glyph.superlayer != root ||
+        !bg.contents || !keyboardglow_canPlaceCap(bg.frame, root.bounds)) return NO;
+    NSArray<CALayer *> *sublayers = root.sublayers;
+    NSUInteger bgIndex = [sublayers indexOfObjectIdenticalTo:bg];
+    NSUInteger glyphIndex = [sublayers indexOfObjectIdenticalTo:glyph];
+    if (bgIndex == NSNotFound || glyphIndex == NSNotFound || bgIndex >= glyphIndex) return NO;
+
+    CGRect frame = bg.frame;
+    CGFloat width = CGRectGetWidth(frame), height = CGRectGetHeight(frame);
+    if (width <= 1.0 || height <= 1.0) return NO;
+    KeyboardGlowPressState *old = objc_getAssociatedObject(layout, &keyboardglow_pressGlowKey);
+    if (old) {
+        [old.keyboardglow_fill removeAllAnimations];
+        [old.keyboardglow_aura removeAllAnimations];
+        [old.keyboardglow_fill removeFromSuperlayer];
+        [old.keyboardglow_aura removeFromSuperlayer];
+        objc_setAssociatedObject(layout, &keyboardglow_pressGlowKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
     NSUInteger generation = keyboardglow_advancePressGeneration(layout);
-    CAGradientLayer *glow = objc_getAssociatedObject(layout, &keyboardglow_pressGlowKey);
-    if (![glow isKindOfClass:CAGradientLayer.class]) {
-        [glow removeFromSuperlayer];
-        glow = [CAGradientLayer layer];
-        glow.name = @"KeyboardGlow.keyboard-wave";
-        glow.type = kCAGradientLayerRadial;
-        glow.zPosition = 1000;
-        glow.masksToBounds = YES;
-        objc_setAssociatedObject(layout, &keyboardglow_pressGlowKey, glow, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    if (![tint isKindOfClass:UIColor.class]) {
-        tint = [UIColor colorWithHue:(CGFloat)arc4random_uniform(36000) / 36000.0
-                          saturation:0.86 brightness:0.98 alpha:1.0];
-    }
-    CGFloat width = CGRectGetWidth(bounds), height = CGRectGetHeight(bounds);
-    CGPoint center = CGPointMake(MIN(MAX(origin.x - CGRectGetMinX(bounds), 0), width),
-                                 MIN(MAX(origin.y - CGRectGetMinY(bounds), 0), height));
-    CGFloat u = center.x / MAX(width, 1), v = center.y / MAX(height, 1);
+
+    CGPoint local = [keyView convertPoint:pointInLayout fromView:layout];
+    if (!isfinite(local.x) || !isfinite(local.y) ||
+        !CGRectContainsPoint(CGRectInset(frame, -2.0, -2.0), local))
+        local = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
+    CGFloat u = MIN(MAX((local.x - CGRectGetMinX(frame)) / width, 0.0), 1.0);
+    CGFloat v = MIN(MAX((local.y - CGRectGetMinY(frame)) / height, 0.0), 1.0);
     CGPoint corners[] = {CGPointMake(0,0), CGPointMake(1,0), CGPointMake(0,1), CGPointMake(1,1)};
-    CGPoint end = corners[0]; CGFloat farthest = -1;
-    for (NSUInteger i = 0; i < 4; ++i) {
-        CGFloat dx = (corners[i].x-u)*width, dy = (corners[i].y-v)*height;
-        CGFloat dist = dx*dx + dy*dy;
-        if (dist > farthest) { farthest = dist; end = corners[i]; }
+    CGPoint far = corners[0]; CGFloat distance = -1;
+    for (NSUInteger i=0; i<4; ++i) {
+        CGFloat dx=(corners[i].x-u)*width, dy=(corners[i].y-v)*height;
+        CGFloat d=dx*dx+dy*dy;
+        if (d>distance) { distance=d; far=corners[i]; }
     }
-    CGFloat dx = end.x-u, dy = end.y-v;
-    // Extend slightly beyond the furthest edge so the wash reaches every row.
-    CGPoint expandedEnd = CGPointMake(u + dx * 1.14, v + dy * 1.14);
-    CGPoint start = CGPointMake(u + dx*0.015, v + dy*0.015);
-    UIColor *core = [tint colorWithAlphaComponent:0.52];
-    UIColor *middle = [tint colorWithAlphaComponent:0.34];
-    UIColor *edge = [tint colorWithAlphaComponent:0.09];
+
+    CAGradientLayer *fill = [CAGradientLayer layer];
+    fill.name = @"KeyboardGlow.current-key-cap";
+    fill.type = kCAGradientLayerRadial;
+    fill.frame = frame;
+    fill.startPoint = CGPointMake(u,v);
+    fill.endPoint = CGPointMake(u+(far.x-u)*0.94, v+(far.y-v)*0.94);
+    UIColor *core = [tint colorWithAlphaComponent:0.54];
+    UIColor *edge = [tint colorWithAlphaComponent:0.12];
+    fill.colors = @[(id)core.CGColor, (id)edge.CGColor, (id)UIColor.clearColor.CGColor];
+    fill.locations = @[@0.0, @0.58, @1.0];
+    CALayer *mask = [CALayer layer];
+    mask.frame = fill.bounds;
+    mask.contents = bg.contents;
+    mask.contentsGravity = bg.contentsGravity;
+    mask.contentsScale = bg.contentsScale;
+    mask.contentsRect = bg.contentsRect;
+    mask.contentsCenter = bg.contentsCenter;
+    fill.mask = mask;
+
+    CALayer *aura = nil;
+    BOOL hasGapAura = NO;
+    if (neighborGeometryComplete && neighborFramesInLayout.count) {
+        CGFloat spread = 3.0;
+        CGRect auraFrame = CGRectInset(frame, -spread, -spread);
+        CGRect targetInAura = CGRectOffset(frame, -auraFrame.origin.x, -auraFrame.origin.y);
+        UIBezierPath *allowed = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0,0,auraFrame.size.width,auraFrame.size.height)
+                                                            cornerRadius:MIN(10.0, height*0.30)];
+        [allowed appendPath:[UIBezierPath bezierPathWithRoundedRect:targetInAura
+                                                       cornerRadius:MIN(9.0, height*0.24)]];
+        for (NSValue *value in neighborFramesInLayout) {
+            CGRect neighborLayout = value.CGRectValue;
+            if (!keyboardglow_canPlaceCap(neighborLayout, layout.bounds)) continue;
+            CGRect neighborLocal = [keyView convertRect:neighborLayout fromView:layout];
+            CGRect neighborInAura = CGRectOffset(neighborLocal, -auraFrame.origin.x, -auraFrame.origin.y);
+            if (CGRectIntersectsRect(neighborInAura, CGRectMake(0,0,auraFrame.size.width,auraFrame.size.height))) {
+                [allowed appendPath:[UIBezierPath bezierPathWithRect:neighborInAura]];
+                hasGapAura = YES;
+            }
+        }
+        if (hasGapAura) {
+            aura = [CALayer layer];
+            aura.name = @"KeyboardGlow.current-key-gap-aura";
+            aura.frame = auraFrame;
+            aura.backgroundColor = UIColor.clearColor.CGColor;
+            aura.shadowColor = tint.CGColor;
+            aura.shadowOpacity = 0.82;
+            aura.shadowRadius = spread;
+            aura.shadowOffset = CGSizeZero;
+            aura.shadowPath = [UIBezierPath bezierPathWithRoundedRect:targetInAura
+                                                        cornerRadius:MIN(9.0, height*0.24)].CGPath;
+            CAShapeLayer *gapMask = [CAShapeLayer layer];
+            gapMask.frame = aura.bounds;
+            gapMask.path = allowed.CGPath;
+            gapMask.fillRule = kCAFillRuleEvenOdd;
+            aura.mask = gapMask;
+        }
+    }
+    fill.opacity = 1.0;
+    aura.opacity = 1.0;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    [glow removeAllAnimations];
-    glow.mask = nil;
-    if (glow.superlayer != layout.layer) [layout.layer addSublayer:glow];
-    glow.frame = bounds;
-    glow.startPoint = CGPointMake(u,v);
-    glow.endPoint = expandedEnd;
-    glow.colors = @[(__bridge id)core.CGColor, (__bridge id)middle.CGColor, (__bridge id)edge.CGColor];
-    glow.locations = @[@0.0, @0.56, @1.0];
-    glow.opacity = 1.0;
+    [root insertSublayer:fill below:glyph];
+    if (aura) [root insertSublayer:aura above:fill];
     [CATransaction commit];
 
-    CAKeyframeAnimation *wave = [CAKeyframeAnimation animationWithKeyPath:@"endPoint"];
-    wave.values = @[[NSValue valueWithCGPoint:start], [NSValue valueWithCGPoint:expandedEnd]];
-    wave.keyTimes = @[@0, @1];
-    wave.duration = 0.62;
-    wave.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-    [glow addAnimation:wave forKey:@"KeyboardGlow.wave"];
-    CABasicAnimation *bloom = [CABasicAnimation animationWithKeyPath:@"opacity"];
-    bloom.fromValue = @0.92; bloom.toValue = @0.68; bloom.duration = 0.48;
-    bloom.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-    [glow addAnimation:bloom forKey:@"KeyboardGlow.bloom"];
+    CABasicAnimation *appear = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    appear.fromValue = @0.15; appear.toValue = @1.0; appear.duration = 0.07;
+    appear.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    [fill addAnimation:appear forKey:@"KeyboardGlow.local-appear"];
+    [aura addAnimation:appear forKey:@"KeyboardGlow.gap-appear"];
+    KeyboardGlowPressState *state = [KeyboardGlowPressState new];
+    state.keyboardglow_keyView = keyView;
+    state.keyboardglow_fill = fill;
+    state.keyboardglow_aura = aura;
+    objc_setAssociatedObject(layout, &keyboardglow_pressGlowKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     (void)generation;
+    if (gapAuraApplied) *gapAuraApplied = hasGapAura;
+    return YES;
 }
 
 void keyboardglow_endGlow(UIView *layout, BOOL fade) {
     if (!NSThread.isMainThread) return;
-    CALayer *base = objc_getAssociatedObject(layout, &keyboardglow_pressGlowKey);
-    if (![base isKindOfClass:CAGradientLayer.class]) return;
-    CAGradientLayer *glow = (CAGradientLayer *)base;
+    KeyboardGlowPressState *state = objc_getAssociatedObject(layout, &keyboardglow_pressGlowKey);
+    if (![state isKindOfClass:KeyboardGlowPressState.class]) return;
     NSUInteger generation = keyboardglow_advancePressGeneration(layout);
+    CALayer *fill = state.keyboardglow_fill;
+    CALayer *aura = state.keyboardglow_aura;
     if (!fade || UIAccessibilityIsReduceMotionEnabled() || !layout.window) {
-        [glow removeAllAnimations];
-        [glow removeFromSuperlayer];
+        [fill removeAllAnimations]; [aura removeAllAnimations];
+        [fill removeFromSuperlayer]; [aura removeFromSuperlayer];
         objc_setAssociatedObject(layout, &keyboardglow_pressGlowKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return;
     }
-    CAGradientLayer *presentation = (CAGradientLayer *)glow.presentationLayer;
-    float startOpacity = presentation ? presentation.opacity : glow.opacity;
-    CGPoint origin = presentation ? presentation.startPoint : glow.startPoint;
-    CGPoint edge = presentation ? presentation.endPoint : glow.endPoint;
-    [glow removeAllAnimations];
-
-    // A transparent-to-opaque radial mask grows from the pressed key outward.
-    // The expanding clear center makes the disappearance front travel outward,
-    // rather than dimming the entire keyboard at once.
-    CAGradientLayer *mask = [CAGradientLayer layer];
-    mask.type = kCAGradientLayerRadial;
-    mask.frame = glow.bounds;
-    mask.startPoint = origin;
-    CGPoint initial = CGPointMake(origin.x + (edge.x-origin.x)*0.006,
-                                  origin.y + (edge.y-origin.y)*0.006);
-    mask.endPoint = edge;
-    mask.colors = @[(id)UIColor.clearColor.CGColor, (id)UIColor.whiteColor.CGColor];
-    mask.locations = @[@0.0, @1.0];
-    glow.mask = mask;
-
-    CAKeyframeAnimation *clearFront = [CAKeyframeAnimation animationWithKeyPath:@"endPoint"];
-    clearFront.values = @[[NSValue valueWithCGPoint:initial], [NSValue valueWithCGPoint:edge]];
-    clearFront.keyTimes = @[@0, @1];
-    clearFront.duration = 0.46;
-    clearFront.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn];
-    [mask addAnimation:clearFront forKey:@"KeyboardGlow.clear-outward"];
-    CABasicAnimation *release = [CABasicAnimation animationWithKeyPath:@"opacity"];
-    release.fromValue = @(startOpacity); release.toValue = @0; release.duration = 0.46;
-    release.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-    release.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    float fillOpacity = fill.presentationLayer ? fill.presentationLayer.opacity : fill.opacity;
+    float auraOpacity = aura.presentationLayer ? aura.presentationLayer.opacity : aura.opacity;
+    CABasicAnimation *fillFade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    fillFade.fromValue = @(fillOpacity); fillFade.toValue = @0; fillFade.duration = 0.20;
+    fillFade.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    CABasicAnimation *auraFade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    auraFade.fromValue = @(auraOpacity); auraFade.toValue = @0; auraFade.duration = 0.24;
+    auraFade.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
     [CATransaction begin];
     [CATransaction setCompletionBlock:^{
         NSNumber *current = objc_getAssociatedObject(layout, &keyboardglow_pressGenerationKey);
         if (current.unsignedIntegerValue == generation &&
-            objc_getAssociatedObject(layout, &keyboardglow_pressGlowKey) == glow) {
-            [glow removeFromSuperlayer];
+            objc_getAssociatedObject(layout, &keyboardglow_pressGlowKey) == state) {
+            [fill removeFromSuperlayer]; [aura removeFromSuperlayer];
             objc_setAssociatedObject(layout, &keyboardglow_pressGlowKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
     }];
-    [CATransaction setDisableActions:YES];
-    glow.opacity = 0;
+    [CATransaction setDisableActions:YES]; fill.opacity = 0; aura.opacity = 0;
     [CATransaction setDisableActions:NO];
-    [glow addAnimation:release forKey:@"KeyboardGlow.release"];
+    [fill addAnimation:fillFade forKey:@"KeyboardGlow.local-fade"];
+    [aura addAnimation:auraFade forKey:@"KeyboardGlow.gap-fade"];
     [CATransaction commit];
 }
