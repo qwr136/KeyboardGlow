@@ -207,6 +207,9 @@ class KeyboardGlowRegressions(unittest.TestCase):
         self.assertIn('keyboardglow_restKeyRole', hook)
         self.assertNotIn('pulse.duration = 1.20', effects)
         self.assertIn('kCAGradientLayerRadial', effects)
+        self.assertIn('glow.frame = bounds', effects)
+        self.assertIn('wave.values = @[[NSValue valueWithCGPoint:start], [NSValue valueWithCGPoint:expandedEnd]]', effects)
+        self.assertIn('glow.locations = @[@0.0, @0.56, @1.0]', effects)
         self.assertIn('release.duration = 0.28', effects)
         self.assertIn('current.unsignedIntegerValue == generation', effects)
 

@@ -440,7 +440,7 @@ static void keyboardglow_refreshConfiguration(void) {
         keyboardglow_showGlow(layout, origin, tapColor);
         keyboardglow_diagOnce(&keyboardglow_diagWaveOnce, "touch-effect", "whole-keyboard-wave-requested");
     } else {
-        keyboardglow_diagOnce(&keyboardglow_diagWaveSkipOnce, "touch-skip", "origin-outside-keyboard-bounds");
+        keyboardglow_diagOnce(&keyboardglow_diagWaveSkipOnce, "touch-skip", "touch-origin-outside-keyboard-bounds");
     }
 }
 

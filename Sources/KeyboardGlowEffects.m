@@ -162,25 +162,28 @@ void keyboardglow_showGlow(UIView *layout, CGPoint origin, UIColor *tint) {
         if (dist > farthest) { farthest = dist; end = corners[i]; }
     }
     CGFloat dx = end.x-u, dy = end.y-v;
-    CGPoint start = CGPointMake(u + dx*0.025, v + dy*0.025);
-    UIColor *core = [tint colorWithAlphaComponent:0.30];
-    UIColor *middle = [tint colorWithAlphaComponent:0.17];
+    // Extend slightly beyond the furthest edge so the wash reaches every row.
+    CGPoint expandedEnd = CGPointMake(u + dx * 1.14, v + dy * 1.14);
+    CGPoint start = CGPointMake(u + dx*0.015, v + dy*0.015);
+    UIColor *core = [tint colorWithAlphaComponent:0.52];
+    UIColor *middle = [tint colorWithAlphaComponent:0.34];
+    UIColor *edge = [tint colorWithAlphaComponent:0.09];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     [glow removeAllAnimations];
     if (glow.superlayer != layout.layer) [layout.layer addSublayer:glow];
     glow.frame = bounds;
     glow.startPoint = CGPointMake(u,v);
-    glow.endPoint = end;
-    glow.colors = @[(__bridge id)core.CGColor, (__bridge id)middle.CGColor, (id)UIColor.clearColor.CGColor];
+    glow.endPoint = expandedEnd;
+    glow.colors = @[(__bridge id)core.CGColor, (__bridge id)middle.CGColor, (__bridge id)edge.CGColor];
     glow.locations = @[@0.0, @0.56, @1.0];
     glow.opacity = 1.0;
     [CATransaction commit];
 
     CAKeyframeAnimation *wave = [CAKeyframeAnimation animationWithKeyPath:@"endPoint"];
-    wave.values = @[[NSValue valueWithCGPoint:start], [NSValue valueWithCGPoint:end]];
+    wave.values = @[[NSValue valueWithCGPoint:start], [NSValue valueWithCGPoint:expandedEnd]];
     wave.keyTimes = @[@0, @1];
-    wave.duration = 0.42;
+    wave.duration = 0.62;
     wave.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
     [glow addAnimation:wave forKey:@"KeyboardGlow.wave"];
     CABasicAnimation *bloom = [CABasicAnimation animationWithKeyPath:@"opacity"];
