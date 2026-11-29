@@ -78,8 +78,9 @@ class KeyboardGlowRegressions(unittest.TestCase):
         self.assertNotRegex(ui, r'\b(?:glyph|bg)\.contents\s*=')
         self.assertIn('removeFromSuperlayer', ui)
         self.assertIn('release.duration = 0.46', ui)
-        self.assertIn('collapseWave.values = @[[NSValue valueWithCGPoint:currentEnd], [NSValue valueWithCGPoint:collapse]]', ui)
-        self.assertIn('KeyboardGlow.collapse', ui)
+        self.assertIn('release.duration = 0.46', ui)
+        self.assertIn('clearFront.values = @[[NSValue valueWithCGPoint:initial], [NSValue valueWithCGPoint:edge]]', ui)
+        self.assertIn('KeyboardGlow.clear-outward', ui)
         self.assertIn('CAGradientLayerTypeRadial', ui) if 'CAGradientLayerTypeRadial' in ui else self.assertIn('kCAGradientLayerRadial', ui)
         self.assertIn('keyboardglow_showGlow', ui)
 
@@ -220,7 +221,8 @@ class KeyboardGlowRegressions(unittest.TestCase):
         self.assertIn('wave.values = @[[NSValue valueWithCGPoint:start], [NSValue valueWithCGPoint:expandedEnd]]', effects)
         self.assertIn('glow.locations = @[@0.0, @0.56, @1.0]', effects)
         self.assertIn('release.duration = 0.46', effects)
-        self.assertIn('collapseWave.values = @[[NSValue valueWithCGPoint:currentEnd], [NSValue valueWithCGPoint:collapse]]', effects)
+        self.assertIn('release.duration = 0.46', effects)
+        self.assertIn('clearFront.values = @[[NSValue valueWithCGPoint:initial], [NSValue valueWithCGPoint:edge]]', effects)
         self.assertIn('current.unsignedIntegerValue == generation', effects)
 
     def test_shared_directory_permissions_are_staged_not_postinst_dependent(self):

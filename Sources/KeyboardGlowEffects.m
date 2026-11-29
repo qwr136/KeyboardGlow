@@ -171,6 +171,7 @@ void keyboardglow_showGlow(UIView *layout, CGPoint origin, UIColor *tint) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     [glow removeAllAnimations];
+    glow.mask = nil;
     if (glow.superlayer != layout.layer) [layout.layer addSublayer:glow];
     glow.frame = bounds;
     glow.startPoint = CGPointMake(u,v);
@@ -208,18 +209,32 @@ void keyboardglow_endGlow(UIView *layout, BOOL fade) {
     CAGradientLayer *presentation = (CAGradientLayer *)glow.presentationLayer;
     float startOpacity = presentation ? presentation.opacity : glow.opacity;
     CGPoint origin = presentation ? presentation.startPoint : glow.startPoint;
-    CGPoint currentEnd = presentation ? presentation.endPoint : glow.endPoint;
-    CGPoint collapse = CGPointMake(origin.x + (currentEnd.x-origin.x)*0.012,
-                                   origin.y + (currentEnd.y-origin.y)*0.012);
+    CGPoint edge = presentation ? presentation.endPoint : glow.endPoint;
     [glow removeAllAnimations];
-    CAKeyframeAnimation *collapseWave = [CAKeyframeAnimation animationWithKeyPath:@"endPoint"];
-    collapseWave.values = @[[NSValue valueWithCGPoint:currentEnd], [NSValue valueWithCGPoint:collapse]];
-    collapseWave.keyTimes = @[@0, @1];
-    collapseWave.duration = 0.46;
-    collapseWave.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn];
-    [glow addAnimation:collapseWave forKey:@"KeyboardGlow.collapse"];
+
+    // A transparent-to-opaque radial mask grows from the pressed key outward.
+    // The expanding clear center makes the disappearance front travel outward,
+    // rather than dimming the entire keyboard at once.
+    CAGradientLayer *mask = [CAGradientLayer layer];
+    mask.type = kCAGradientLayerRadial;
+    mask.frame = glow.bounds;
+    mask.startPoint = origin;
+    CGPoint initial = CGPointMake(origin.x + (edge.x-origin.x)*0.006,
+                                  origin.y + (edge.y-origin.y)*0.006);
+    mask.endPoint = edge;
+    mask.colors = @[(id)UIColor.clearColor.CGColor, (id)UIColor.whiteColor.CGColor];
+    mask.locations = @[@0.0, @1.0];
+    glow.mask = mask;
+
+    CAKeyframeAnimation *clearFront = [CAKeyframeAnimation animationWithKeyPath:@"endPoint"];
+    clearFront.values = @[[NSValue valueWithCGPoint:initial], [NSValue valueWithCGPoint:edge]];
+    clearFront.keyTimes = @[@0, @1];
+    clearFront.duration = 0.46;
+    clearFront.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn];
+    [mask addAnimation:clearFront forKey:@"KeyboardGlow.clear-outward"];
     CABasicAnimation *release = [CABasicAnimation animationWithKeyPath:@"opacity"];
     release.fromValue = @(startOpacity); release.toValue = @0; release.duration = 0.46;
+    release.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
     release.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
     [CATransaction begin];
     [CATransaction setCompletionBlock:^{
@@ -231,7 +246,6 @@ void keyboardglow_endGlow(UIView *layout, BOOL fade) {
         }
     }];
     [CATransaction setDisableActions:YES];
-    glow.endPoint = collapse;
     glow.opacity = 0;
     [CATransaction setDisableActions:NO];
     [glow addAnimation:release forKey:@"KeyboardGlow.release"];
