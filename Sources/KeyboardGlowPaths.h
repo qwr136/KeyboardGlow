@@ -18,6 +18,11 @@ static inline NSString *keyboardglow_resourcePath(NSString *rootfsPath) {
 
 static inline NSString *keyboardglow_preferencesPath(void) {
     // User data stays outside the jailbreak installation root in every scheme.
-    // Keep the file writer and the cfprefsd domain on the same real path.
     return @"/var/mobile/Library/Preferences/com.minis.keyboardglow.plist";
+}
+
+// RootHide-mapped shared snapshot for sandboxed app/keyboard hosts that cannot read
+// the mobile preference plist. This is a fixed resource path, not a searched jbroot.
+static inline NSString *keyboardglow_sharedSnapshotPath(void) {
+    return keyboardglow_resourcePath(@"/Library/KeyboardGlow/shared.plist");
 }

@@ -1,11 +1,12 @@
 #import "KeyboardGlowRootListController.h"
 #import "KeyboardGlowPreferences.h"
+#import "KeyboardGlowPolicy.h"
 #import <Preferences/PSSpecifier.h>
 #import <UIKit/UIKit.h>
 #import <math.h>
 
 static BOOL keyboardglow_panelIsColorKey(NSString *key) {
-    return [key isEqualToString:@"searchColor"] || [key isEqualToString:@"doneColor"];
+    return [key isEqualToString:@"returnColor"];
 }
 
 static BOOL keyboardglow_panelIsValidTitle(id value) {
@@ -20,9 +21,10 @@ static NSString *keyboardglow_panelCanonicalHex(id value) {
     if (![value isKindOfClass:[NSString class]]) return nil;
     NSString *hex = value;
     if (!hex.length) return @"";
-    if (hex.length != 7 || ![hex hasPrefix:@"#"]) return nil;
+    NSUInteger length = hex.length;
+    if ((length != 7 && length != 9) || ![hex hasPrefix:@"#"]) return nil;
     NSCharacterSet *digits = [NSCharacterSet characterSetWithCharactersInString:@"0123456789ABCDEFabcdef"];
-    if ([hex rangeOfCharacterFromSet:digits.invertedSet options:0 range:NSMakeRange(1, 6)].location != NSNotFound) {
+    if ([hex rangeOfCharacterFromSet:digits.invertedSet options:0 range:NSMakeRange(1, length - 1)].location != NSNotFound) {
         return nil;
     }
     return hex.uppercaseString;
@@ -30,11 +32,14 @@ static NSString *keyboardglow_panelCanonicalHex(id value) {
 
 static UIColor *keyboardglow_panelColorFromHex(id value) {
     NSString *hex = keyboardglow_panelCanonicalHex(value);
-    if (!hex.length) return nil;
-    unsigned int rgb = 0;
-    [[NSScanner scannerWithString:[hex substringFromIndex:1]] scanHexInt:&rgb];
-    return [UIColor colorWithRed:((rgb >> 16) & 0xff) / 255.0 green:((rgb >> 8) & 0xff) / 255.0
-                            blue:(rgb & 0xff) / 255.0 alpha:1];
+    if (hex.length < 7) return nil;
+    uint32_t rgba = 0;
+    if (![hex canBeConvertedToEncoding:NSASCIIStringEncoding] ||
+        !keyboardglow_parseRGBA(hex.UTF8String, (unsigned)hex.length, &rgba)) return nil;
+    return [UIColor colorWithRed:(CGFloat)(rgba >> 24) / 255.0
+                           green:(CGFloat)((rgba >> 16) & 0xff) / 255.0
+                            blue:(CGFloat)((rgba >> 8) & 0xff) / 255.0
+                           alpha:(CGFloat)(rgba & 0xff) / 255.0];
 }
 
 static unsigned int keyboardglow_panelColorByte(CGFloat component) {
@@ -42,14 +47,14 @@ static unsigned int keyboardglow_panelColorByte(CGFloat component) {
 }
 
 static NSString *keyboardglow_panelHexFromColor(UIColor *color) {
-    CGFloat red, green, blue;
-    if (![color getRed:&red green:&green blue:&blue alpha:NULL]) {
-        if (![color getWhite:&red alpha:NULL]) return nil;
+    CGFloat red = 0, green = 0, blue = 0, alpha = 1;
+    if (![color getRed:&red green:&green blue:&blue alpha:&alpha]) {
+        if (![color getWhite:&red alpha:&alpha]) return nil;
         green = blue = red;
     }
-    if (!isfinite(red) || !isfinite(green) || !isfinite(blue)) return nil;
-    return [NSString stringWithFormat:@"#%02X%02X%02X", keyboardglow_panelColorByte(red),
-        keyboardglow_panelColorByte(green), keyboardglow_panelColorByte(blue)];
+    if (!isfinite(red) || !isfinite(green) || !isfinite(blue) || !isfinite(alpha)) return nil;
+    return [NSString stringWithFormat:@"#%02X%02X%02X%02X", keyboardglow_panelColorByte(red),
+        keyboardglow_panelColorByte(green), keyboardglow_panelColorByte(blue), keyboardglow_panelColorByte(alpha)];
 }
 
 static UIColor *keyboardglow_accentColor(PSSpecifier *specifier) {
@@ -101,7 +106,13 @@ static void keyboardglow_panelAlert(UIViewController *presenter, NSString *title
 - (id)readPreferenceValue:(PSSpecifier *)specifier {
     NSString *key = [specifier propertyForKey:@"key"];
     if (!key.length) return nil;
-    id value = keyboardglow_readPreferences()[key];
+    NSDictionary *stored = keyboardglow_readPreferences();
+    id value = stored[key];
+    if ([key isEqualToString:@"returnColor"] && !value) {
+        NSString *legacySearch = keyboardglow_panelCanonicalHex(stored[@"searchColor"]);
+        NSString *legacyDone = keyboardglow_panelCanonicalHex(stored[@"doneColor"]);
+        value = legacySearch.length ? legacySearch : (legacyDone.length ? legacyDone : nil);
+    }
     if (keyboardglow_panelIsColorKey(key)) {
         value = keyboardglow_panelCanonicalHex(value);
     } else if ([key isEqualToString:@"spaceTitle"]) {
@@ -328,7 +339,7 @@ static const NSInteger keyboardglow_sfIconTag = 0x58465349; // 'XFSI'
     UIViewController *editor = [UIViewController new];
     editor.view.backgroundColor = UIColor.systemBackgroundColor;
     UIColorPickerViewController *picker = [UIColorPickerViewController new];
-    picker.supportsAlpha = NO;
+    picker.supportsAlpha = YES;
     picker.selectedColor = keyboardglow_panelColorFromHex([self readPreferenceValue:spec]) ?: UIColor.systemBlueColor;
 
     // 设置页自己的确认按钮不依赖颜色选择器的关闭行为或变更回调。

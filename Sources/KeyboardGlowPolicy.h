@@ -9,15 +9,30 @@ static inline int keyboardglow_hexDigit(unsigned int c) {
     return -1;
 }
 
-static inline bool keyboardglow_parseRGB(const char *s, unsigned length, uint32_t *rgb) {
-    if (!s || !rgb || length != 7 || s[0] != '#') return false;
+static inline bool keyboardglow_parseRGBA(const char *s, unsigned length, uint32_t *rgba) {
+    if (!s || !rgba || (length != 7 && length != 9) || s[0] != '#') return false;
     uint32_t n = 0;
     for (unsigned i = 1; i < 7; ++i) {
         int digit = keyboardglow_hexDigit((unsigned char)s[i]);
         if (digit < 0) return false;
         n = (n << 4) | (uint32_t)digit;
     }
-    *rgb = n;
+    uint32_t alpha = 255;
+    if (length == 9) {
+        int high = keyboardglow_hexDigit((unsigned char)s[7]);
+        int low = keyboardglow_hexDigit((unsigned char)s[8]);
+        if (high < 0 || low < 0) return false;
+        alpha = (uint32_t)((high << 4) | low);
+    }
+    *rgba = (n << 8) | alpha;
+    return true;
+}
+
+static inline bool keyboardglow_parseRGB(const char *s, unsigned length, uint32_t *rgb) {
+    if (!rgb) return false;
+    uint32_t rgba;
+    if (!keyboardglow_parseRGBA(s, length, &rgba)) return false;
+    *rgb = rgba >> 8;
     return true;
 }
 
@@ -33,9 +48,7 @@ static inline bool keyboardglow_canReplaceGlyph(unsigned separate, unsigned comb
 
 static inline int keyboardglow_actionMatch(int keyDisplayType, int keyHint,
                                             int currentType, bool enabled,
-                                            int searchType, int doneType) {
+                                            int searchType, int sendType, int doneType) {
     if (!enabled || keyDisplayType != 21 || currentType != keyHint) return 0;
-    if (currentType == searchType) return 1;
-    if (currentType == doneType) return 2;
-    return 0;
+    return (currentType == searchType || currentType == sendType || currentType == doneType) ? 1 : 0;
 }

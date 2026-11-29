@@ -12,13 +12,15 @@ NSString *keyboardglow_validTitle(id value) {
 }
 
 UIColor *keyboardglow_colorFromHex(id value) {
-    if (![value isKindOfClass:NSString.class] || [value length] != 7) return nil;
-    uint32_t rgb;
+    if (![value isKindOfClass:NSString.class]) return nil;
     NSString *s = value;
-    if (![s canBeConvertedToEncoding:NSASCIIStringEncoding] || !keyboardglow_parseRGB(s.UTF8String, 7, &rgb)) return nil;
-    return [UIColor colorWithRed:(CGFloat)(rgb >> 16) / 255.0
-                           green:(CGFloat)((rgb >> 8) & 255) / 255.0
-                            blue:(CGFloat)(rgb & 255) / 255.0 alpha:1.0];
+    uint32_t rgba = 0;
+    if (![s canBeConvertedToEncoding:NSASCIIStringEncoding] ||
+        !keyboardglow_parseRGBA(s.UTF8String, (unsigned)s.length, &rgba)) return nil;
+    return [UIColor colorWithRed:(CGFloat)(rgba >> 24) / 255.0
+                           green:(CGFloat)((rgba >> 16) & 0xff) / 255.0
+                            blue:(CGFloat)((rgba >> 8) & 0xff) / 255.0
+                           alpha:(CGFloat)(rgba & 0xff) / 255.0];
 }
 
 BOOL keyboardglow_canPlaceCap(CGRect rect, CGRect bounds) {

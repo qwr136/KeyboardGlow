@@ -33,19 +33,10 @@
         </dict>
         <dict>
             <key>cell</key><string>PSTitleValueCell</string>
-            <key>label</key><string>搜索键颜色</string>
-            <key>sfIcon</key><string>magnifyingglass</string>
+            <key>label</key><string>搜索／发送／完成键颜色</string>
+            <key>sfIcon</key><string>return</string>
             <key>accentColor</key><string>#5563CF</string>
-            <key>key</key><string>searchColor</string>
-            <key>defaults</key><string>com.minis.keyboardglow</string>
-            <key>default</key><string></string>
-        </dict>
-        <dict>
-            <key>cell</key><string>PSTitleValueCell</string>
-            <key>label</key><string>完成／确认键颜色</string>
-            <key>sfIcon</key><string>checkmark</string>
-            <key>accentColor</key><string>#5563CF</string>
-            <key>key</key><string>doneColor</string>
+            <key>key</key><string>returnColor</string>
             <key>defaults</key><string>com.minis.keyboardglow</string>
             <key>default</key><string></string>
         </dict>

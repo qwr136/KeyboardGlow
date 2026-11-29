@@ -51,6 +51,10 @@ static void keyboardglow_preferencesDidChange(CFNotificationCenterRef center, vo
     return self.snapshot[key] ?: defaultValue;
 }
 
+- (BOOL)keyboardglow_hasValueForKey:(NSString *)key {
+    return key.length > 0 && self.snapshot[key] != nil;
+}
+
 - (BOOL)keyboardglow_isEnabled {
     id value = [self keyboardglow_valueForKey:@"enabled" defaultValue:@(NO)];
     return [value isKindOfClass:[NSNumber class]] ? [value boolValue] : NO;

@@ -83,7 +83,9 @@ class PreferencesTests(unittest.TestCase):
 
     def test_preference_write_is_atomic(self):
         header = strip_comments((PROJECT / "Sources" / (PREFIX + "Preferences.h")).read_text(encoding="utf-8"))
-        self.assertIn("writeToFile:path options:NSDataWritingAtomic", header)
+        self.assertIn('writeToFile:path options:NSDataWritingAtomic', header)
+        self.assertIn('keyboardglow_writeSharedSnapshot(values, &localError)', header)
+        self.assertIn('keyboardglow_sharedSnapshotPath()', header)
 
 
 @unittest.skipUnless(META.get("slider"), "本项目未启用滑条")
