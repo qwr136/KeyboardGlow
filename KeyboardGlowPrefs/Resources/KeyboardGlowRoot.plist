@@ -67,6 +67,16 @@
             <key>defaults</key><string>com.minis.keyboardglow</string>
             <key>default</key><false/>
         </dict>
+        <dict>
+            <key>cell</key><string>PSStaticTextCell</string>
+            <key>id</key><string>keyboardglow_diagnosticLogPath</string>
+            <key>label</key><string>RootHide 日志文件路径</string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSButtonCell</string>
+            <key>label</key><string>分享诊断日志</string>
+            <key>action</key><string>keyboardglow_exportDiagnosticLog:</string>
+        </dict>
     </array>
 </dict>
 </plist>

@@ -81,6 +81,11 @@ static void keyboardglow_panelAlert(UIViewController *presenter, NSString *title
 - (NSMutableArray *)specifiers {
     if (!_specifiers) {
         _specifiers = [[self loadSpecifiersFromPlistName:@"KeyboardGlowRoot" target:self] mutableCopy];
+        NSString *diagnosticPath = keyboardglow_diagnosticLogPath() ?: @"<路径不可用>";
+        for (PSSpecifier *spec in _specifiers) {
+            if ([[spec propertyForKey:@"id"] isEqualToString:@"keyboardglow_diagnosticLogPath"])
+                [spec setProperty:diagnosticPath forKey:@"label"];
+        }
         NSError *snapshotError = nil;
         if (!keyboardglow_seedSharedSnapshotIfNeeded(&snapshotError) && snapshotError) {
             NSLog(@"[KeyboardGlow] shared settings snapshot unavailable: %@", snapshotError.domain);
@@ -125,6 +130,23 @@ static void keyboardglow_panelAlert(UIViewController *presenter, NSString *title
         value = nil;
     }
     return value ?: [specifier propertyForKey:@"default"];
+}
+
+- (void)keyboardglow_exportDiagnosticLog:(PSSpecifier *)specifier {
+    NSString *path = keyboardglow_diagnosticLogPath();
+    if (!path.length || ![NSFileManager.defaultManager fileExistsAtPath:path]) {
+        keyboardglow_panelAlert(self, @"还没有诊断日志", @"先打开诊断模式，在键盘中复现一次问题，再回来点“分享诊断日志”。");
+        return;
+    }
+    NSURL *fileURL = [NSURL fileURLWithPath:path isDirectory:NO];
+    UIActivityViewController *activity = [[UIActivityViewController alloc]
+        initWithActivityItems:@[fileURL] applicationActivities:nil];
+    UIPopoverPresentationController *popover = activity.popoverPresentationController;
+    if (popover) {
+        popover.sourceView = self.table;
+        popover.sourceRect = CGRectMake(CGRectGetMidX(self.table.bounds), CGRectGetMidY(self.table.bounds), 1, 1);
+    }
+    [self presentViewController:activity animated:YES completion:nil];
 }
 
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier {

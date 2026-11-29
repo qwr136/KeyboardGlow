@@ -10,6 +10,10 @@
 #import <stdio.h>
 #import <unistd.h>
 #import <stdlib.h>
+#import <fcntl.h>
+#import <sys/file.h>
+#import <sys/stat.h>
+#import <time.h>
 
 @interface KeyboardGlowLayoutState : NSObject
 @property(nonatomic) BOOL keyboardglow_safe;
@@ -50,6 +54,32 @@ static unsigned keyboardglow_diagSpaceEvents;
 static char keyboardglow_pressedSpaceBoxKey;
 static void keyboardglow_tryInstallKeyboardHooks(void);
 
+static void keyboardglow_appendDiagnosticFile(const char *event, const char *host, const char *detail) {
+    NSString *path = keyboardglow_diagnosticLogPath();
+    if (!path.length) return;
+    int fd = open(path.fileSystemRepresentation, O_WRONLY | O_CREAT | O_APPEND, 0666);
+    if (fd < 0) return;
+    if (flock(fd, LOCK_EX) != 0) { close(fd); return; }
+    struct stat st;
+    if (fstat(fd, &st) == 0 && st.st_size > 128 * 1024) ftruncate(fd, 0);
+    char line[384];
+    struct timespec ts = {0};
+    clock_gettime(CLOCK_REALTIME, &ts);
+    int length = snprintf(line, sizeof(line), "%lld.%03ld %s host=%s %s\n",
+        (long long)ts.tv_sec, ts.tv_nsec / 1000000, event ?: "event", host ?: "unknown", detail ?: "");
+    if (length > 0) {
+        size_t remaining = MIN((size_t)length, sizeof(line) - 1), offset = 0;
+        while (offset < remaining) {
+            ssize_t written = write(fd, line + offset, remaining - offset);
+            if (written <= 0) break;
+            offset += (size_t)written;
+        }
+    }
+    flock(fd, LOCK_UN);
+    close(fd);
+    chmod(path.fileSystemRepresentation, 0666);
+}
+
 static void keyboardglow_diag(const char *event, const char *detail) {
     if (!keyboardglow_diagnosticsEnabled) return;
     if (!keyboardglow_diagnosticLog) {
@@ -59,6 +89,7 @@ static void keyboardglow_diag(const char *event, const char *detail) {
     os_log_with_type(keyboardglow_diagnosticLog, OS_LOG_TYPE_INFO,
                      "%{public}s host=%{public}s %{public}s",
                      event ?: "event", bundleID ?: "unknown", detail ?: "");
+    keyboardglow_appendDiagnosticFile(event, bundleID, detail);
 }
 
 static void keyboardglow_diagOnce(BOOL *reported, const char *event, const char *detail) {
@@ -206,34 +237,6 @@ static CALayer *keyboardglow_layerForFlag(id obj, long long flag) {
     return [layer isKindOfClass:CALayer.class] ? layer : nil;
 }
 
-static void keyboardglow_collectKeyViews(UIView *container, NSMutableArray<UIView *> *views) {
-    for (UIView *child in container.subviews) {
-        if (keyboardglow_keyViewClass && [child isKindOfClass:keyboardglow_keyViewClass]) [views addObject:child];
-        keyboardglow_collectKeyViews(child, views);
-    }
-}
-
-static NSArray<NSValue *> *keyboardglow_neighborFrames(UIView *layout, UIView *target, BOOL *complete) {
-    NSMutableArray<UIView *> *views = [NSMutableArray array];
-    keyboardglow_collectKeyViews(layout, views);
-    NSMutableArray<NSValue *> *frames = [NSMutableArray array];
-    BOOL geometryComplete = YES;
-    for (UIView *view in views) {
-        if (view == target || view.hidden || view.alpha <= 0.01 ||
-            [view isDescendantOfView:target] || [target isDescendantOfView:view]) continue;
-        if (view.window != layout.window) { geometryComplete = NO; continue; }
-        CALayer *background = keyboardglow_layerForFlag(view, 1);
-        if (!background || background.superlayer != view.layer || !background.contents ||
-            !CATransform3DIsIdentity(background.transform)) { geometryComplete = NO; continue; }
-        CGRect frame = [view convertRect:background.frame toView:layout];
-        if (!keyboardglow_canPlaceCap(frame, layout.bounds)) { geometryComplete = NO; continue; }
-        [frames addObject:[NSValue valueWithCGRect:frame]];
-    }
-    if (!frames.count) geometryComplete = NO;
-    if (complete) *complete = geometryComplete;
-    return frames;
-}
-
 static BOOL keyboardglow_actionKey(id key, KeyboardGlowLayoutState *state) {
     int returnType = keyboardglow_int(key, @selector(displayType));
     int hint = keyboardglow_int(key, @selector(displayTypeHint));
@@ -377,7 +380,7 @@ static void keyboardglow_refreshConfiguration(void) {
         if (keyboardglow_enabled) keyboardglow_styleCap(view);
     }
     if (!keyboardglow_enabled || !keyboardglow_glowEnabled) {
-        for (UIView *layout in keyboardglow_layouts.allObjects) keyboardglow_endGlow(layout, NO);
+        for (UIView *layout in keyboardglow_layouts.allObjects) keyboardglow_endGlow(layout, YES);
     }
 }
 
@@ -395,7 +398,7 @@ static void keyboardglow_refreshConfiguration(void) {
             state = [KeyboardGlowLayoutState new];
             objc_setAssociatedObject(layout, &keyboardglow_stateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
-        keyboardglow_endGlow(layout, NO);
+        keyboardglow_endGlow(layout, YES);
         [keyboardglow_layouts addObject:layout];
         // Never keep a prior input field's positive eligibility or action type.
         state.keyboardglow_safe = keyboardglow_knownOrdinaryTraits(traits);
@@ -426,7 +429,7 @@ static void keyboardglow_refreshConfiguration(void) {
     if (!NSThread.isMainThread) return;
     UIView *layout = (UIView *)self;
     if (!layout.window) {
-        keyboardglow_endGlow(layout, NO);
+        keyboardglow_endGlow(layout, YES);
         keyboardglow_refreshLayout(layout, YES);
         keyboardglow_state(layout).keyboardglow_safe = NO;
     }
@@ -502,9 +505,9 @@ static void keyboardglow_finishTouch(UIView *layout, BOOL fade) {
     if (box) keyboardglow_diagSpaceView(box.keyboardglow_view,
         fade ? "touch-up-before-restore" : "touch-cancel-before-restore");
     objc_setAssociatedObject(layout, &keyboardglow_pressedSpaceBoxKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (fade) keyboardglow_diagOnce(&keyboardglow_diagReleaseOnce, "touch-up", "local-key-glow-fade-requested");
-    else keyboardglow_diagOnce(&keyboardglow_diagCancelOnce, "touch-cancel", "local-key-glow-removed");
-    keyboardglow_endGlow(layout, fade);
+    if (fade) keyboardglow_diagOnce(&keyboardglow_diagReleaseOnce, "touch-up", "contour-wave-continues-after-release");
+    else keyboardglow_diagOnce(&keyboardglow_diagCancelOnce, "touch-cancel", "contour-wave-continues-after-cancel");
+    keyboardglow_endGlow(layout, NO);
 }
 
 %group KeyboardGlowTouch
@@ -512,61 +515,58 @@ static void keyboardglow_finishTouch(UIView *layout, BOOL fade) {
 - (void)touchDownWithKey:(id)key withTouchInfo:(id)touch atPoint:(CGPoint)point executionContext:(id)ctx {
     %orig;
     if (!NSThread.isMainThread) return;
-    UIView *layout = (UIView *)self;
-    if (!keyboardglow_enabled || !layout.window ||
-        !keyboardglow_state(layout).keyboardglow_safe || ![key isKindOfClass:keyboardglow_treeClass]) {
-        keyboardglow_endGlow(layout, NO);
-        keyboardglow_diagOnce(&keyboardglow_diagNoSafeLayout, "touch-skip", "unsafe-or-disabled-layout");
+    UIView *layout=(UIView *)self;
+    if (!keyboardglow_enabled || !layout.window || !keyboardglow_state(layout).keyboardglow_safe ||
+        ![key isKindOfClass:keyboardglow_treeClass]) {
+        keyboardglow_diagOnce(&keyboardglow_diagNoSafeLayout,"touch-skip","unsafe-or-disabled-layout");
         return;
     }
-    keyboardglow_diagOnce(&keyboardglow_diagTouchOnce, "touch-hook", "keyboard-touch-callback-entered");
-    KeyboardGlowLayoutState *layoutState = keyboardglow_state(layout);
-    const char *touchRole = keyboardglow_restKeyRole(key, layoutState);
-    BOOL isSpaceTouch = touchRole && strcmp(touchRole, "space") == 0;
-    static const char *touchRoles[] = {"shift", "number-plane", "space", "delete", "return", "other"};
-    keyboardglow_diagRole("key-touch", touchRole ?: "other", &keyboardglow_diagTouchRoleMask,
-                          touchRoles, sizeof(touchRoles)/sizeof(touchRoles[0]));
+    if (!isfinite(point.x) || !isfinite(point.y) || !CGRectContainsPoint(layout.bounds,point)) {
+        keyboardglow_diagOnce(&keyboardglow_diagWaveSkipOnce,"touch-skip","touch-point-outside-keyboard");
+        return;
+    }
+    keyboardglow_diagOnce(&keyboardglow_diagTouchOnce,"touch-hook","keyboard-touch-callback-entered");
+    KeyboardGlowLayoutState *state=keyboardglow_state(layout);
+    const char *role=keyboardglow_restKeyRole(key,state);
+    BOOL isSpace=role && strcmp(role,"space")==0;
+    static const char *roles[]={"shift","number-plane","space","delete","return","other"};
+    keyboardglow_diagRole("key-touch",role?:"other",&keyboardglow_diagTouchRoleMask,roles,sizeof(roles)/sizeof(roles[0]));
 
-    keyboardglow_endGlow(layout, NO);
-    UIView *cap = nil;
-    SEL forKey = @selector(viewForKey:);
-    const char *arg[] = {"@"};
-    if (keyboardglow_signature(class_getInstanceMethod(object_getClass(self), forKey), "@", arg, 1)) {
-        UIView *candidate = ((id (*)(id, SEL, id))objc_msgSend)(self, forKey, key);
-        UIView *keyView = keyboardglow_keyViewFrom(candidate, layout);
-        if (keyboardglow_object(keyView, @selector(key)) == key) cap = keyView;
+    UIView *cap=nil;
+    CGRect keyFrame=CGRectNull;
+    SEL forKey=@selector(viewForKey:); const char *arg[]={"@"};
+    if (keyboardglow_signature(class_getInstanceMethod(object_getClass(self),forKey),"@",arg,1)) {
+        UIView *candidate=((id(*)(id,SEL,id))objc_msgSend)(self,forKey,key);
+        cap=keyboardglow_keyViewFrom(candidate,layout);
     }
-    if (!cap && CGRectContainsPoint(layout.bounds, point)) {
-        UIView *hitView = keyboardglow_keyViewFrom([layout hitTest:point withEvent:nil], layout);
-        if (keyboardglow_object(hitView, @selector(key)) == key) cap = hitView;
+    if (!cap) cap=keyboardglow_keyViewFrom([layout hitTest:point withEvent:nil],layout);
+    if (cap && cap.window==layout.window) {
+        CGRect converted=[cap convertRect:cap.bounds toView:layout];
+        if (keyboardglow_canPlaceCap(converted,layout.bounds)) keyFrame=converted;
     }
+    if (CGRectIsNull(keyFrame)) {
+        SEL padded=@selector(paddedFrame);
+        if (keyboardglow_matches(key,padded,@encode(CGRect))) {
+            CGRect rect=((CGRect(*)(id,SEL))objc_msgSend)(key,padded);
+            if (keyboardglow_canPlaceCap(rect,layout.bounds) && CGRectContainsPoint(CGRectInset(rect,-8,-8),point))
+                keyFrame=rect;
+        }
+    }
+    if (CGRectIsNull(keyFrame)) keyFrame=CGRectMake(point.x-18.0,point.y-18.0,36.0,36.0);
 
-    if (isSpaceTouch) {
-        KeyboardGlowWeakViewBox *box = [KeyboardGlowWeakViewBox new];
-        box.keyboardglow_view = cap;
-        objc_setAssociatedObject(layout, &keyboardglow_pressedSpaceBoxKey, box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        keyboardglow_diagSpaceView(cap, cap ? "touch-down" : "touch-down-no-key-view");
-    } else {
-        objc_setAssociatedObject(layout, &keyboardglow_pressedSpaceBoxKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
+    if (isSpace) {
+        KeyboardGlowWeakViewBox *box=[KeyboardGlowWeakViewBox new]; box.keyboardglow_view=cap;
+        objc_setAssociatedObject(layout,&keyboardglow_pressedSpaceBoxKey,box,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        keyboardglow_diagSpaceView(cap,cap?"touch-down":"touch-down-no-key-view");
+    } else objc_setAssociatedObject(layout,&keyboardglow_pressedSpaceBoxKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
-    if (!keyboardglow_glowEnabled) return;
-    KeyboardGlowLayers *layers = cap ? objc_getAssociatedObject(cap, &keyboardglow_layersKey) : nil;
-    if (layers && cap.window == layout.window) {
-        if (!layers.keyboardglow_background) layers.keyboardglow_background = keyboardglow_layerForFlag(cap, 1);
-        if (!layers.keyboardglow_glyph) layers.keyboardglow_glyph = keyboardglow_layerForFlag(cap, 4);
+    if (!keyboardglow_glowEnabled) {
+        keyboardglow_diagOnce(&keyboardglow_diagWaveSkipOnce,"touch-skip","glow-disabled");
+        return;
     }
-    BOOL gapGeometryComplete = NO, gapAuraApplied = NO;
-    NSArray<NSValue *> *neighbors = cap ? keyboardglow_neighborFrames(layout, cap, &gapGeometryComplete) : @[];
-    BOOL shown = cap && layers && keyboardglow_showGlow(layout, cap, layers, point, neighbors,
-        gapGeometryComplete, &gapAuraApplied, keyboardglow_randomKeyColor());
-    if (shown) {
-        char detail[64];
-        snprintf(detail, sizeof(detail), "keycap-local-glow-created gap-aura=%s", gapAuraApplied ? "yes" : "no");
-        keyboardglow_diagOnce(&keyboardglow_diagWaveOnce, "touch-effect", detail);
-    } else {
-        keyboardglow_diagOnce(&keyboardglow_diagWaveSkipOnce, "touch-skip", cap ? "keycap-render-layers-unavailable" : "keycap-view-unavailable-or-mismatch");
-    }
+    BOOL shown=keyboardglow_showGlow(layout,point,keyFrame,keyboardglow_randomKeyColor());
+    if (shown) keyboardglow_diagOnce(&keyboardglow_diagWaveOnce,"touch-effect","contour-wave-created rings=7 duration=about-0.50s");
+    else keyboardglow_diagOnce(&keyboardglow_diagWaveSkipOnce,"touch-skip","contour-wave-invalid-layout-or-origin");
 }
 
 - (void)touchUp:(id)touch executionContext:(id)ctx {

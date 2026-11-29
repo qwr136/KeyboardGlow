@@ -26,3 +26,7 @@ static inline NSString *keyboardglow_preferencesPath(void) {
 static inline NSString *keyboardglow_sharedSnapshotPath(void) {
     return keyboardglow_resourcePath(@"/Library/KeyboardGlow/shared.plist");
 }
+
+static inline NSString *keyboardglow_diagnosticLogPath(void) {
+    return keyboardglow_resourcePath(@"/Library/KeyboardGlow/diagnostics.log");
+}
