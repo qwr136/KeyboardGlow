@@ -1,0 +1,391 @@
+name: Build KeyboardGlow
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish a Release for the selected branch commit
+        type: boolean
+        default: false
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+  PYTHONDONTWRITEBYTECODE: 1
+  TOOLCHAIN_ROOT: /tmp/xiaofei-toolchain
+  THEOS: /tmp/xiaofei-toolchain/theos
+
+  THEOS_COMMIT: cfba89a53a05b4a1b822121158acc3669c20602f
+  SDK_COMMIT: 0222fd5413cf4b9af096f37b4621afa2688572f7
+  SDK_VERSION: 16.5
+
+jobs:
+  # ① 源码测试：不通过则不编译
+  test:
+    name: Source Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+
+      - name: Set policy-selected Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+          check-latest: false
+
+      - name: Check lock and run source tests
+        run: |
+          python3 scripts/toolchain.py static
+          python3 tests/run_tests.py -v
+
+      - name: Publish test summary
+        if: always()
+        run: |
+          if [ -f tests/report.txt ]; then
+            cat tests/report.txt >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: test-report
+          path: tests/report.txt
+          if-no-files-found: warn
+
+  # ② 编译 + deb 核验：依赖 test 全绿
+  build:
+    name: Build (${{ matrix.build_variant }})
+    needs: test
+    runs-on: macos-15
+    timeout-minutes: 35
+    outputs:
+      package_version: ${{ steps.bump.outputs.package_version }}
+      release_name: ${{ steps.release_title.outputs.release_name }}
+      artifact_id: ${{ steps.packages.outputs.artifact-id }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - build_variant: roothide
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+
+      - name: Set policy-selected Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+          check-latest: false
+
+      - name: Select compatible Xcode without changing global settings
+        id: toolchain_host
+        run: python3 scripts/toolchain.py select-xcode --github-env
+
+      - name: Restore verified source and download cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ env.TOOLCHAIN_ROOT }}
+          key: toolchain-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.build_variant }}-${{ steps.toolchain_host.outputs.cache_key }}-${{ hashFiles('toolchain-lock.json') }}
+
+      - name: Setup Environment
+        run: |
+          echo "$THEOS/bin" >> "$GITHUB_PATH"
+          echo "THEOS=$THEOS" >> "$GITHUB_ENV"
+          echo "THEOS_IGNORE_PARALLEL_BUILDING_NOTICE=yes" >> "$HOME/.theosrc"
+
+      - name: Bump Package Version
+        id: bump
+        run: |
+          # 版本序列：0.10 → 0.20 → 0.30 → … → 0.90 → 1.00 → 1.10 → …
+          # 每 10 次构建进一档，次版本号始终是 10 的倍数（含 00）。
+          RUN=${{ github.run_number }}
+          N=$(( RUN - 1 ))
+          if [ "$N" -lt 0 ]; then N=0; fi
+          MAJOR=$(( N / 10 ))
+          STEP=$(( N % 10 ))
+          MINOR=$(( (STEP + 1) * 10 ))
+          if [ "$MINOR" -ge 100 ]; then
+            MINOR=0
+            MAJOR=$(( MAJOR + 1 ))
+          fi
+          VERSION="${MAJOR}.$(printf '%02d' $MINOR)"
+          echo "Using version: $VERSION (run $RUN)"
+          sed -i '' "s/^Version: .*/Version: ${VERSION}/" control
+          echo "package_version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare release title from manifest
+        id: release_title
+        env:
+          PACKAGE_VERSION: ${{ steps.bump.outputs.package_version }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          display = json.loads(Path('tweak.json').read_text(encoding='utf-8'))['display_name']
+          if not isinstance(display, str) or not display or any(c in display for c in '\r\n\0'):
+              raise SystemExit('Invalid display_name in tweak.json')
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              output.write('release_name=' + display + ' v' + os.environ['PACKAGE_VERSION'] + '\n')
+          PY
+
+      - name: Prepare pinned sources and policy-selected tools
+        run: python3 scripts/toolchain.py prepare
+
+      - name: Verify actual toolchain before build
+        run: python3 scripts/toolchain.py verify --output reports/toolchain-verification.json
+
+      - name: Build Package
+        run: |
+          sh build.sh "${{ matrix.build_variant }}"
+          echo "=== .deb files ==="
+          python3 -c "from pathlib import Path; print('\n'.join(str(p) for p in Path('packages').glob('*.deb')))"
+
+      - name: Verify deb (blocks upload on failure)
+        run: python3 tests/verify_deb.py --project . --scheme '${{ matrix.build_variant }}' --expected-version '${{ steps.bump.outputs.package_version }}' ./packages/*.deb
+
+      - name: Save verified build receipt
+        run: python3 scripts/toolchain.py receipt --output reports/build-receipt.json
+
+      - name: Upload Artifacts
+        id: packages
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: packages-${{ matrix.build_variant }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ./packages/*.deb
+            reports/build-receipt.json
+            reports/toolchain-verification.json
+            toolchain-lock.json
+          if-no-files-found: error
+
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: diagnostics-${{ matrix.build_variant }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: reports/
+          if-no-files-found: warn
+
+  # ③ 发布只处理已核验产物，不 checkout、不运行项目代码。
+  release:
+    name: Publish Release
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true && github.ref_type == 'branch'
+    needs: build
+    permissions:
+      actions: read
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Verify this attempt's artifact and publish a new Release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PACKAGE_VERSION: ${{ needs.build.outputs.package_version }}
+          RELEASE_NAME: ${{ needs.build.outputs.release_name }}
+          ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}
+          BUILD_SCHEME: roothide
+        run: |
+          python3 -I - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import shutil
+          import stat
+          import tempfile
+          from urllib.error import HTTPError, URLError
+          from urllib.parse import urlencode, urlsplit
+          from urllib.request import HTTPRedirectHandler, Request, build_opener
+          from zipfile import BadZipFile, ZipFile
+
+          MAX_BYTES = 512 * 1024**2
+          RECEIPT = 'reports/build-receipt.json'
+          LOCK = 'toolchain-lock.json'
+          METADATA = {RECEIPT, LOCK, 'reports/toolchain-verification.json'}
+
+          def require(condition, message):
+              if not condition:
+                  raise ValueError(message)
+
+          class ArtifactRedirect(HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  require(req.selector.endswith('/zip') and urlsplit(newurl).scheme == 'https',
+                          'Unexpected GitHub REST redirect')
+                  return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+          def request(path, *, method='GET', body=None, asset_size=None):
+              headers = {'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28'}
+              host = 'api.github.com'
+              if asset_size is not None:
+                  host = 'uploads.github.com'
+                  headers.update({'Content-Type': 'application/octet-stream', 'Content-Length': str(asset_size)})
+              elif body is not None:
+                  headers['Content-Type'] = 'application/json'
+                  body = json.dumps(body).encode('utf-8')
+              req = Request('https://' + host + path, data=body, headers=headers, method=method)
+              # The archive redirect is presigned; never pass the repository token to storage.
+              req.add_unredirected_header('Authorization', 'Bearer ' + os.environ['GITHUB_TOKEN'])
+              return build_opener(ArtifactRedirect()).open(req, timeout=60)
+
+          def api(path, *, method='GET', body=None, missing_ok=False):
+              try:
+                  with request(path, method=method, body=body) as response:
+                      return json.load(response)
+              except HTTPError as error:
+                  if missing_ok and error.code == 404:
+                      error.close()
+                      return None
+                  raise
+
+          def blocks(stream):
+              return iter(lambda: stream.read(1024**2), b'')
+
+          def file_sha256(path):
+              digest = hashlib.sha256()
+              with path.open('rb') as stream:
+                  for block in blocks(stream):
+                      digest.update(block)
+              return digest.hexdigest()
+
+          def artifact_digest(repo, artifact_id, identity):
+              scheme, sha = identity['scheme'], identity['source_sha']
+              run_id, attempt = identity['run_id'], identity['run_attempt']
+              name = f'packages-{scheme}-{sha}-{run_id}-{attempt}'
+              result = api(f'{repo}/actions/runs/{run_id}/artifacts?' + urlencode({'name': name}))
+              matches = [artifact for artifact in result['artifacts'] if artifact['name'] == name]
+              require(len(matches) == 1 and str(matches[0]['id']) == artifact_id and matches[0]['expired'] is False,
+                      'No matching artifact from this build attempt; re-run all jobs to rebuild it')
+              artifact = matches[0]
+              run = artifact.get('workflow_run')
+              if run is not None:
+                  require(str(run['id']) == run_id and run['head_sha'] == sha
+                          and run['head_branch'] == identity['source_ref'][len('refs/heads/'):],
+                          'Artifact run, source commit or branch mismatch')
+              digest = artifact.get('digest') or ''
+              require(re.fullmatch(r'sha256:[0-9a-f]{64}', digest), 'Artifact has no valid SHA-256 digest')
+              return digest
+
+          def download(repo, artifact_id, digest, archive):
+              size = 0
+              with request(f'{repo}/actions/artifacts/{artifact_id}/zip') as source, archive.open('xb') as dest:
+                  for block in blocks(source):
+                      size += len(block)
+                      require(size <= MAX_BYTES, 'Artifact ZIP is too large')
+                      dest.write(block)
+              require('sha256:' + file_sha256(archive) == digest, 'Artifact ZIP digest mismatch')
+
+          def stage_assets(archive, directory, identity, version):
+              files = {}
+              with ZipFile(archive) as bundle:
+                  entries = bundle.infolist()
+                  require(sum(entry.file_size for entry in entries) <= MAX_BYTES, 'Expanded artifact is too large')
+                  for entry in entries:
+                      name = entry.filename
+                      require(name == entry.orig_filename and not entry.is_dir() and name not in files
+                              and stat.S_IFMT(entry.external_attr >> 16) in (0, stat.S_IFREG)
+                              and (name in METADATA or re.fullmatch(r'packages/[A-Za-z0-9][A-Za-z0-9._+~-]*\.deb', name)),
+                              'Unsafe, unexpected or duplicate ZIP member')
+                      files[name] = directory / Path(name).name
+                      with bundle.open(entry) as source, files[name].open('xb') as dest:
+                          shutil.copyfileobj(source, dest)
+              packages = {path.name: path for name, path in files.items() if name.startswith('packages/')}
+              require(METADATA <= files.keys() and packages, 'Missing deb or verification evidence')
+              receipt = json.loads(files[RECEIPT].read_text(encoding='utf-8'))
+              require(receipt.get('status') == 'verified' and all(receipt.get(k) == v for k, v in identity.items()),
+                      'Build receipt does not match this source commit, ref, run and attempt')
+              require(receipt['lock_sha256'] == file_sha256(files[LOCK]), 'Toolchain lock digest mismatch')
+              records = receipt['packages']
+              require(len(records) == len(packages) and {item['filename'] for item in records} == packages.keys(),
+                      'Deb filenames do not match the build receipt')
+              for item in records:
+                  deb = packages[item['filename']]
+                  require(deb.stat().st_size == item['size'] > 0 and item['sha256'] == file_sha256(deb)
+                          and item['control']['Version'] == version, 'Deb size, digest or version mismatch')
+              return [*packages.values(), files[RECEIPT], files[LOCK]]
+
+          def publish(repo, sha, tag, title, assets):
+              require(api(f'{repo}/releases/tags/{tag}', missing_ok=True) is None,
+                      f'Release {tag} already exists')
+              # Creating a new ref is atomic; a preflight GET alone could race.
+              try:
+                  api(f'{repo}/git/refs', method='POST', body={'ref': f'refs/tags/{tag}', 'sha': sha})
+              except HTTPError as error:
+                  if error.code in (409, 422):
+                      raise ValueError(f'Cannot create tag {tag}: already exists or rejected by GitHub') from None
+                  raise
+              draft = api(f'{repo}/releases', method='POST', body={
+                  'tag_name': tag, 'target_commitish': sha, 'name': title, 'draft': True,
+              })
+              release_id = str(draft['id'])
+              require(re.fullmatch(r'[1-9][0-9]*', release_id) and draft['draft'] is True
+                      and draft['tag_name'] == tag, 'Unexpected response creating the release draft')
+              release_path = f'{repo}/releases/{release_id}'
+              for asset in assets:
+                  path = f'{release_path}/assets?' + urlencode({'name': asset.name})
+                  with asset.open('rb') as body, request(path, method='POST', body=body,
+                                                         asset_size=asset.stat().st_size) as response:
+                      require(response.status == 201, 'Release asset upload did not succeed')
+              target = api(f'{repo}/git/ref/tags/{tag}')['object']
+              require(target['type'] == 'commit' and target['sha'] == sha, 'Release tag target changed')
+              release = api(release_path, method='PATCH', body={'draft': False})
+              require(release['draft'] is False, 'Release is still a draft')
+              print(f'Published {tag} for {sha}')
+
+          def main(env):
+              identity = {
+                  'source_sha': env['GITHUB_SHA'], 'source_ref': env['GITHUB_REF'],
+                  'repository': env['GITHUB_REPOSITORY'], 'run_id': env['GITHUB_RUN_ID'],
+                  'run_attempt': env['GITHUB_RUN_ATTEMPT'], 'workflow_ref': env['GITHUB_WORKFLOW_REF'],
+                  'scheme': env['BUILD_SCHEME'],
+              }
+              sha, ref, repository = (identity[k] for k in ('source_sha', 'source_ref', 'repository'))
+              artifact_id, version, title = (env[k] for k in ('ARTIFACT_ID', 'PACKAGE_VERSION', 'RELEASE_NAME'))
+              require(env['GITHUB_EVENT_NAME'] == 'workflow_dispatch' and ref.startswith('refs/heads/')
+                      and len(ref) > len('refs/heads/'), 'Release requires a manually selected branch')
+              require(re.fullmatch(r'[0-9a-f]{40}', sha) and re.fullmatch(r'[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+', repository)
+                      and all(re.fullmatch(r'[1-9][0-9]*', n) for n in (identity['run_id'], identity['run_attempt']))
+                      and identity['scheme'] in ('rootful', 'rootless', 'roothide'), 'Invalid run context')
+              require(re.fullmatch(r'[1-9][0-9]*', artifact_id), 'No successful build artifact ID')
+              require(re.fullmatch(r'(0|[1-9][0-9]*)\.[0-9]0', version)
+                      and title and not any(c in title for c in '\r\n\0'), 'Invalid release version or title')
+              repo = f'/repos/{repository}'
+              digest = artifact_digest(repo, artifact_id, identity)
+              with tempfile.TemporaryDirectory(prefix='release-') as tmp:
+                  directory = Path(tmp)
+                  archive = directory / 'artifact.zip'
+                  download(repo, artifact_id, digest, archive)
+                  assets = stage_assets(archive, directory, identity, version)
+                  publish(repo, sha, f'v{version}', title, assets)
+
+          if __name__ == '__main__':
+              try:
+                  main(os.environ)
+              except HTTPError as error:
+                  raise SystemExit(f'GitHub REST failed (HTTP {error.code})') from None
+              except URLError:
+                  raise SystemExit('GitHub REST connection failed') from None
+              except (ValueError, BadZipFile) as error:
+                  raise SystemExit(str(error)) from None
+          PY

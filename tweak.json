@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "template_version": "1.5.0",
+  "name": "KeyboardGlow",
+  "id": "keyboardglow",
+  "display_name": "键盘光效",
+  "class_prefix": "KeyboardGlow",
+  "symbol_prefix": "keyboardglow",
+  "package": "com.minis.keyboardglow",
+  "author": "Xiaofei",
+  "bundle": "com.apple.UIKit",
+  "sdk_version": "16.5",
+  "minimum_ios": "16.4",
+  "scheme": "roothide",
+  "target_type": "deb",
+  "architecture": "iphoneos-arm64e",
+  "version": "0.1",
+  "preferences": true,
+  "slider": false,
+  "github_actions": true,
+  "toolchain_lock": "toolchain-lock.json"
+}

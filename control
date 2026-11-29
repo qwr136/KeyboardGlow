@@ -1,0 +1,11 @@
+Package: com.minis.keyboardglow
+Name: 键盘光效
+Version: 0.1
+Architecture: iphoneos-arm64e
+Description: 为 iOS 系统键盘自定义空格标签、动作键颜色与按键反馈光效
+Maintainer: Xiaofei
+Author: Xiaofei
+Section: Tweaks
+Depends: mobilesubstrate, preferenceloader, roothide
+Icon: https://qwr136.github.io/repo/icon/keyboardglow.png
+Sileodepiction: https://qwr136.github.io/repo/sileodepiction/keyboardglow/js.json

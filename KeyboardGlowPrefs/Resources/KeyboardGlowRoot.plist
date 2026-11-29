@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>title</key><string>键盘光效</string>
+    <key>items</key>
+    <array>
+        <dict>
+            <key>cell</key><string>PSGroupCell</string>
+            <key>label</key><string>基础</string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSSwitchCell</string>
+            <key>label</key><string>启用插件</string>
+            <key>sfIcon</key><string>power</string>
+            <key>accentColor</key><string>#00877D</string>
+            <key>key</key><string>enabled</string>
+            <key>defaults</key><string>com.minis.keyboardglow</string>
+            <key>default</key><false/>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSGroupCell</string>
+            <key>label</key><string>键盘外观</string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSTitleValueCell</string>
+            <key>label</key><string>空格键标签</string>
+            <key>sfIcon</key><string>space</string>
+            <key>accentColor</key><string>#5563CF</string>
+            <key>key</key><string>spaceTitle</string>
+            <key>defaults</key><string>com.minis.keyboardglow</string>
+            <key>default</key><string></string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSTitleValueCell</string>
+            <key>label</key><string>搜索键颜色</string>
+            <key>sfIcon</key><string>magnifyingglass</string>
+            <key>accentColor</key><string>#5563CF</string>
+            <key>key</key><string>searchColor</string>
+            <key>defaults</key><string>com.minis.keyboardglow</string>
+            <key>default</key><string></string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSTitleValueCell</string>
+            <key>label</key><string>完成／确认键颜色</string>
+            <key>sfIcon</key><string>checkmark</string>
+            <key>accentColor</key><string>#5563CF</string>
+            <key>key</key><string>doneColor</string>
+            <key>defaults</key><string>com.minis.keyboardglow</string>
+            <key>default</key><string></string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSSwitchCell</string>
+            <key>label</key><string>启用光效</string>
+            <key>sfIcon</key><string>sparkles</string>
+            <key>accentColor</key><string>#5563CF</string>
+            <key>key</key><string>glowEnabled</string>
+            <key>defaults</key><string>com.minis.keyboardglow</string>
+            <key>default</key><true/>
+        </dict>
+    </array>
+</dict>
+</plist>
