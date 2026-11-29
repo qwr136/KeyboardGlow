@@ -199,7 +199,7 @@ class KeyboardGlowRegressions(unittest.TestCase):
         self.assertIn('O_APPEND', hook)
         self.assertIn('128 * 1024', hook)
         self.assertNotRegex(diagnostic, r'\.text|displayString|description')
-        for stage in ('keyplane-before-orig','keyplane-after-orig','style-after-call','next-main-turn','touch-down','touch-up-before-restore'):
+        for stage in ('keyplane-before-orig','keyplane-after-orig','style-after-call','style-after-transient-traits-rebuild','next-main-turn','touch-down','touch-up-before-restore'):
             self.assertIn(stage, hook)
         self.assertIn('sameSafeContext', hook)
         self.assertIn('retain-space-during-transient-traits', hook)

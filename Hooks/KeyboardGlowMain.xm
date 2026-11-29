@@ -407,7 +407,8 @@ static void keyboardglow_styleCap(UIView *view) {
     layers.keyboardglow_glyph = keyboardglow_layerForFlag(view, 4);
     [keyboardglow_keyViews addObject:view];
     keyboardglow_applyKeyAppearance(view, layers, title, color);
-    if (isSpace && title.length) keyboardglow_diagSpaceView(view, "style-after-call");
+    if (isSpace && title.length) keyboardglow_diagSpaceView(view, transientSpaceLayout
+        ? "style-after-transient-traits-rebuild" : "style-after-call");
     keyboardglow_diagRole("key-style", role, &keyboardglow_diagAppliedRoleMask,
                           restRoles, sizeof(restRoles)/sizeof(restRoles[0]));
     layers.keyboardglow_background = nil;
