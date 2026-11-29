@@ -51,7 +51,7 @@ static char keyboardglow_restylePendingKey;
 static unsigned keyboardglow_diagRoleMask, keyboardglow_diagAppliedRoleMask;
 static unsigned keyboardglow_diagTouchRoleMask, keyboardglow_diagReturnMask;
 static unsigned keyboardglow_diagSpaceEvents;
-static char keyboardglow_pressedSpaceBoxKey;
+static char keyboardglow_pressedSpaceBoxKey, keyboardglow_lastSafeLayoutKey;
 static void keyboardglow_tryInstallKeyboardHooks(void);
 
 static void keyboardglow_appendDiagnosticFile(const char *event, const char *host, const char *detail) {
@@ -157,8 +157,8 @@ static UIView *keyboardglow_layoutOf(UIView *view);
 
 static UIColor *keyboardglow_randomKeyColor(void) {
     CGFloat hue = (CGFloat)arc4random_uniform(36000) / 36000.0;
-    CGFloat saturation = 0.66 + (CGFloat)arc4random_uniform(2600) / 10000.0;
-    CGFloat brightness = 0.91 + (CGFloat)arc4random_uniform(900) / 10000.0;
+    CGFloat saturation = 0.42 + (CGFloat)arc4random_uniform(1600) / 10000.0;
+    CGFloat brightness = 0.88 + (CGFloat)arc4random_uniform(700) / 10000.0;
     return [UIColor colorWithHue:hue saturation:saturation brightness:brightness alpha:1.0];
 }
 
@@ -279,10 +279,26 @@ static void keyboardglow_styleCap(UIView *view) {
     BOOL namedSpace = [key isKindOfClass:keyboardglow_treeClass] &&
         keyboardglow_keyHasName(key, @[@"Space-Key"]);
     if (!state.keyboardglow_safe) {
+        KeyboardGlowWeakViewBox *lastSafe = objc_getAssociatedObject(view, &keyboardglow_lastSafeLayoutKey);
+        BOOL sameSafeContext = namedSpace && keyboardglow_spaceTitle.length && lastSafe.keyboardglow_view &&
+            (layout == lastSafe.keyboardglow_view || !layout) &&
+            (!view.window || view.window == lastSafe.keyboardglow_view.window);
+        if (sameSafeContext) {
+            keyboardglow_preserveSpaceLabelForRedraw(view);
+            keyboardglow_diagSpaceView(view, "retain-space-during-transient-traits");
+            return;
+        }
         keyboardglow_diagOnce(&keyboardglow_diagNoSafeLayout, "keyboard-skip", "input-traits-not-eligible");
         keyboardglow_restoreKey(view);
         if (namedSpace) keyboardglow_diagSpaceView(view, "skip-unsafe-traits");
         return;
+    }
+    if (namedSpace) {
+        KeyboardGlowWeakViewBox *safe = [KeyboardGlowWeakViewBox new];
+        safe.keyboardglow_view = layout;
+        objc_setAssociatedObject(view, &keyboardglow_lastSafeLayoutKey, safe, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } else {
+        objc_setAssociatedObject(view, &keyboardglow_lastSafeLayoutKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if (![key isKindOfClass:keyboardglow_treeClass]) {
         keyboardglow_diagOnce(&keyboardglow_diagNoKeyModel, "render-skip", "key-model-unavailable");
@@ -347,8 +363,10 @@ static void keyboardglow_scheduleKeyRestyle(UIView *view) {
 static void keyboardglow_refreshLayout(UIView *layout, BOOL remove) {
     for (UIView *view in keyboardglow_keyViews.allObjects) {
         if (keyboardglow_layoutOf(view) != layout) continue;
-        if (remove) keyboardglow_restoreKey(view);
-        else keyboardglow_styleCap(view);
+        if (remove) {
+            objc_setAssociatedObject(view, &keyboardglow_lastSafeLayoutKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            keyboardglow_restoreKey(view);
+        } else keyboardglow_styleCap(view);
     }
 }
 
@@ -479,10 +497,12 @@ static void keyboardglow_refreshConfiguration(void) {
         keyboardglow_keyHasName(key, @[@"Space-Key"]);
     if (isSpace) keyboardglow_diagSpaceView((UIView *)self, "keyplane-before-orig");
     if (NSThread.isMainThread) {
-        BOOL preserveLabel = isSpace && keyboardglow_enabled && keyboardglow_spaceTitle.length &&
-            keyboardglow_preserveSpaceLabelForRedraw((UIView *)self);
-        if (!preserveLabel) keyboardglow_restoreKey((UIView *)self);
-        else keyboardglow_diagSpaceView((UIView *)self, "keyplane-label-preserved");
+        BOOL spaceAppearance = keyboardglow_spaceAppearanceState((UIView *)self) != 0;
+        BOOL keepSpaceTitle = keyboardglow_enabled && keyboardglow_spaceTitle.length && (isSpace || spaceAppearance);
+        BOOL preserveLabel = keepSpaceTitle && keyboardglow_preserveSpaceLabelForRedraw((UIView *)self);
+        if (!keepSpaceTitle) keyboardglow_restoreKey((UIView *)self);
+        else keyboardglow_diagSpaceView((UIView *)self, preserveLabel
+            ? "keyplane-label-preserved" : "keyplane-custom-title-pending");
         objc_setAssociatedObject(self, &keyboardglow_layersKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     %orig;
@@ -502,12 +522,13 @@ static void keyboardglow_finishTouch(UIView *layout, BOOL fade) {
         return;
     }
     KeyboardGlowWeakViewBox *box = objc_getAssociatedObject(layout, &keyboardglow_pressedSpaceBoxKey);
-    if (box) keyboardglow_diagSpaceView(box.keyboardglow_view,
-        fade ? "touch-up-before-restore" : "touch-cancel-before-restore");
+    UIView *pressedKey = box.keyboardglow_view;
+    if (pressedKey && keyboardglow_spaceAppearanceState(pressedKey))
+        keyboardglow_diagSpaceView(pressedKey, fade ? "touch-up-before-restore" : "touch-cancel-before-restore");
     objc_setAssociatedObject(layout, &keyboardglow_pressedSpaceBoxKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (fade) keyboardglow_diagOnce(&keyboardglow_diagReleaseOnce, "touch-up", "contour-wave-continues-after-release");
-    else keyboardglow_diagOnce(&keyboardglow_diagCancelOnce, "touch-cancel", "contour-wave-continues-after-cancel");
-    keyboardglow_endGlow(layout, NO);
+    if (fade) keyboardglow_diagOnce(&keyboardglow_diagReleaseOnce, "touch-up", "pressed-key-background-fade-started");
+    else keyboardglow_diagOnce(&keyboardglow_diagCancelOnce, "touch-cancel", "pressed-key-background-fade-started");
+    keyboardglow_fadePressedKey(pressedKey);
 }
 
 %group KeyboardGlowTouch
@@ -516,6 +537,9 @@ static void keyboardglow_finishTouch(UIView *layout, BOOL fade) {
     %orig;
     if (!NSThread.isMainThread) return;
     UIView *layout=(UIView *)self;
+    KeyboardGlowWeakViewBox *previousBox=objc_getAssociatedObject(layout,&keyboardglow_pressedSpaceBoxKey);
+    if (previousBox.keyboardglow_view) keyboardglow_fadePressedKey(previousBox.keyboardglow_view);
+    objc_setAssociatedObject(layout,&keyboardglow_pressedSpaceBoxKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (!keyboardglow_enabled || !layout.window || !keyboardglow_state(layout).keyboardglow_safe ||
         ![key isKindOfClass:keyboardglow_treeClass]) {
         keyboardglow_diagOnce(&keyboardglow_diagNoSafeLayout,"touch-skip","unsafe-or-disabled-layout");
@@ -533,40 +557,49 @@ static void keyboardglow_finishTouch(UIView *layout, BOOL fade) {
     keyboardglow_diagRole("key-touch",role?:"other",&keyboardglow_diagTouchRoleMask,roles,sizeof(roles)/sizeof(roles[0]));
 
     UIView *cap=nil;
-    CGRect keyFrame=CGRectNull;
     SEL forKey=@selector(viewForKey:); const char *arg[]={"@"};
     if (keyboardglow_signature(class_getInstanceMethod(object_getClass(self),forKey),"@",arg,1)) {
         UIView *candidate=((id(*)(id,SEL,id))objc_msgSend)(self,forKey,key);
-        cap=keyboardglow_keyViewFrom(candidate,layout);
+        UIView *keyView=keyboardglow_keyViewFrom(candidate,layout);
+        if (keyboardglow_object(keyView,@selector(key))==key) cap=keyView;
     }
-    if (!cap) cap=keyboardglow_keyViewFrom([layout hitTest:point withEvent:nil],layout);
-    if (cap && cap.window==layout.window) {
-        CGRect converted=[cap convertRect:cap.bounds toView:layout];
-        if (keyboardglow_canPlaceCap(converted,layout.bounds)) keyFrame=converted;
+    if (!cap) {
+        UIView *hitView=keyboardglow_keyViewFrom([layout hitTest:point withEvent:nil],layout);
+        if (keyboardglow_object(hitView,@selector(key))==key) cap=hitView;
     }
-    if (CGRectIsNull(keyFrame)) {
-        SEL padded=@selector(paddedFrame);
-        if (keyboardglow_matches(key,padded,@encode(CGRect))) {
-            CGRect rect=((CGRect(*)(id,SEL))objc_msgSend)(key,padded);
-            if (keyboardglow_canPlaceCap(rect,layout.bounds) && CGRectContainsPoint(CGRectInset(rect,-8,-8),point))
-                keyFrame=rect;
-        }
-    }
-    if (CGRectIsNull(keyFrame)) keyFrame=CGRectMake(point.x-18.0,point.y-18.0,36.0,36.0);
-
-    if (isSpace) {
-        KeyboardGlowWeakViewBox *box=[KeyboardGlowWeakViewBox new]; box.keyboardglow_view=cap;
-        objc_setAssociatedObject(layout,&keyboardglow_pressedSpaceBoxKey,box,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        keyboardglow_diagSpaceView(cap,cap?"touch-down":"touch-down-no-key-view");
-    } else objc_setAssociatedObject(layout,&keyboardglow_pressedSpaceBoxKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (isSpace) keyboardglow_diagSpaceView(cap,cap?"touch-down":"touch-down-no-key-view");
+    KeyboardGlowWeakViewBox *box=[KeyboardGlowWeakViewBox new];
+    box.keyboardglow_view=cap;
+    objc_setAssociatedObject(layout,&keyboardglow_pressedSpaceBoxKey,box,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
     if (!keyboardglow_glowEnabled) {
         keyboardglow_diagOnce(&keyboardglow_diagWaveSkipOnce,"touch-skip","glow-disabled");
         return;
     }
-    BOOL shown=keyboardglow_showGlow(layout,point,keyFrame,keyboardglow_randomKeyColor());
-    if (shown) keyboardglow_diagOnce(&keyboardglow_diagWaveOnce,"touch-effect","contour-wave-created rings=7 duration=about-0.50s");
-    else keyboardglow_diagOnce(&keyboardglow_diagWaveSkipOnce,"touch-skip","contour-wave-invalid-layout-or-origin");
+    KeyboardGlowLayers *layers=cap ? objc_getAssociatedObject(cap,&keyboardglow_layersKey) : nil;
+    if (cap && cap.window==layout.window) {
+        if (!layers) {
+            layers=[KeyboardGlowLayers new];
+            CALayer *bg=keyboardglow_layerForFlag(cap,1);
+            CALayer *glyph=keyboardglow_layerForFlag(cap,4);
+            if (bg && glyph && bg!=glyph && bg.superlayer==cap.layer && glyph.superlayer==cap.layer &&
+                bg.contents && CATransform3DIsIdentity(bg.transform) && CATransform3DIsIdentity(glyph.transform)) {
+                NSUInteger bi=[cap.layer.sublayers indexOfObjectIdenticalTo:bg];
+                NSUInteger gi=[cap.layer.sublayers indexOfObjectIdenticalTo:glyph];
+                if (bi!=NSNotFound && gi!=NSNotFound && bi<gi) {
+                    layers.keyboardglow_separate=5;
+                    objc_setAssociatedObject(cap,&keyboardglow_layersKey,layers,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                }
+            }
+        }
+        if (layers) {
+            if (!layers.keyboardglow_background) layers.keyboardglow_background=keyboardglow_layerForFlag(cap,1);
+            if (!layers.keyboardglow_glyph) layers.keyboardglow_glyph=keyboardglow_layerForFlag(cap,4);
+        }
+    }
+    BOOL shown=cap && layers && keyboardglow_showPressedKey(layout,cap,layers,keyboardglow_randomKeyColor());
+    if (shown) keyboardglow_diagOnce(&keyboardglow_diagWaveOnce,"touch-effect","pressed-key-background-changed; release-fade=1.8s");
+    else keyboardglow_diagOnce(&keyboardglow_diagWaveSkipOnce,"touch-skip",cap?"pressed-key-render-layers-unavailable":"pressed-key-view-unavailable-or-mismatch");
 }
 
 - (void)touchUp:(id)touch executionContext:(id)ctx {

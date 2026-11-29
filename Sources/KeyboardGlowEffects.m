@@ -17,14 +17,23 @@
 @implementation KeyboardGlowKeyAppearance
 @end
 
-@interface KeyboardGlowWaveSet : NSObject
-@property(nonatomic, strong) NSMutableArray<CALayer *> *keyboardglow_waves;
+@interface KeyboardGlowPressedTint : NSObject
+@property(nonatomic, weak) UIView *keyboardglow_keyView;
+@property(nonatomic, weak) UIView *keyboardglow_layout;
+@property(nonatomic, strong) CALayer *keyboardglow_tint;
 @end
-@implementation KeyboardGlowWaveSet
+@implementation KeyboardGlowPressedTint
+@end
+
+@interface KeyboardGlowPressedTintSet : NSObject
+@property(nonatomic, strong) NSMutableArray<KeyboardGlowPressedTint *> *keyboardglow_active;
+@end
+@implementation KeyboardGlowPressedTintSet
 @end
 
 static char keyboardglow_appearanceKey;
-static char keyboardglow_waveSetKey;
+static char keyboardglow_pressedTintKey;
+static char keyboardglow_pressedTintSetKey;
 
 unsigned keyboardglow_spaceAppearanceState(UIView *keyView) {
     KeyboardGlowKeyAppearance *a = objc_getAssociatedObject(keyView, &keyboardglow_appearanceKey);
@@ -165,155 +174,91 @@ void keyboardglow_applyKeyAppearance(UIView *key, KeyboardGlowLayers *layers,
     [CATransaction commit];
 }
 
-static CGPoint keyboardglow_waveRayEnd(CGPoint center, CGPoint direction, CGRect keyFrame) {
-    CGFloat tx = direction.x > 1e-5 ? (CGRectGetMaxX(keyFrame)-center.x)/direction.x :
-                 direction.x < -1e-5 ? (CGRectGetMinX(keyFrame)-center.x)/direction.x : CGFLOAT_MAX;
-    CGFloat ty = direction.y > 1e-5 ? (CGRectGetMaxY(keyFrame)-center.y)/direction.y :
-                 direction.y < -1e-5 ? (CGRectGetMinY(keyFrame)-center.y)/direction.y : CGFLOAT_MAX;
-    CGFloat t = MIN(tx > 0 ? tx : CGFLOAT_MAX, ty > 0 ? ty : CGFLOAT_MAX);
-    return isfinite(t) && t < CGFLOAT_MAX ? CGPointMake(center.x + direction.x*t, center.y + direction.y*t) : center;
+static void keyboardglow_removePressedTint(KeyboardGlowPressedTint *state) {
+    if (!state) return;
+    [state.keyboardglow_tint removeAllAnimations];
+    [state.keyboardglow_tint removeFromSuperlayer];
+    UIView *keyView=state.keyboardglow_keyView;
+    if (keyView && objc_getAssociatedObject(keyView,&keyboardglow_pressedTintKey)==state)
+        objc_setAssociatedObject(keyView,&keyboardglow_pressedTintKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    UIView *layout=state.keyboardglow_layout;
+    KeyboardGlowPressedTintSet *set=objc_getAssociatedObject(layout,&keyboardglow_pressedTintSetKey);
+    [set.keyboardglow_active removeObjectIdenticalTo:state];
+    if (!set.keyboardglow_active.count)
+        objc_setAssociatedObject(layout,&keyboardglow_pressedTintSetKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-static UIBezierPath *keyboardglow_contourPath(CGPoint center, CGRect startFrame,
-                                               CGSize size, CGFloat progress,
-                                               CGFloat spacing, CGFloat phase) {
-    CGPoint corners[] = {CGPointZero, CGPointMake(size.width,0),
-        CGPointMake(0,size.height), CGPointMake(size.width,size.height)};
-    CGFloat outer = 0;
-    for (NSUInteger i=0; i<4; ++i) outer = MAX(outer, hypot(corners[i].x-center.x,corners[i].y-center.y));
-    outer += 12.0 + spacing;
-    BOOL hasStart = CGRectContainsPoint(CGRectInset(startFrame,-1,-1),center) &&
-                    startFrame.size.width > 2 && startFrame.size.height > 2;
-    const NSUInteger samples = 96;
-    UIBezierPath *path = [UIBezierPath bezierPath];
-    for (NSUInteger i=0; i<samples; ++i) {
-        CGFloat angle = (CGFloat)i * (2.0*M_PI/(CGFloat)samples);
-        CGPoint dir = CGPointMake(cos(angle),sin(angle));
-        CGFloat inner = 9.0;
-        if (hasStart) {
-            CGPoint edge = keyboardglow_waveRayEnd(center,dir,startFrame);
-            inner = MAX(4.0,hypot(edge.x-center.x,edge.y-center.y));
-        }
-        CGFloat radius = inner + (outer-inner)*progress + spacing;
-        CGFloat amp = MIN(3.6,MAX(0.6,radius*0.018));
-        CGFloat contour = 0.50*sin(angle*3.0+phase) + 0.29*sin(angle*6.0-phase*0.73) +
-                          0.14*cos(angle*9.0+phase*0.51) + 0.07*sin(angle*13.0-phase);
-        radius += amp*contour;
-        CGPoint point=CGPointMake(center.x+dir.x*radius,center.y+dir.y*radius);
-        if (i==0) [path moveToPoint:point]; else [path addLineToPoint:point];
-    }
-    [path closePath];
-    return path;
-}
+BOOL keyboardglow_showPressedKey(UIView *layout, UIView *keyView,
+                                  KeyboardGlowLayers *layers, UIColor *color) {
+    if (!NSThread.isMainThread || !layout.window || !keyView.window || layout.window!=keyView.window ||
+        ![keyView isDescendantOfView:layout] || !layers || ![color isKindOfClass:UIColor.class]) return NO;
+    CALayer *root=keyView.layer, *background=layers.keyboardglow_background, *glyph=layers.keyboardglow_glyph;
+    if (!background || !glyph || background==glyph || background.superlayer!=root || glyph.superlayer!=root ||
+        !background.contents || !keyboardglow_backgroundFlag(layers.keyboardglow_separate,layers.keyboardglow_combined) ||
+        !CATransform3DIsIdentity(background.transform) || !CATransform3DIsIdentity(glyph.transform) ||
+        !keyboardglow_canPlaceCap(background.frame,root.bounds)) return NO;
+    NSUInteger bgIndex=[root.sublayers indexOfObjectIdenticalTo:background];
+    NSUInteger glyphIndex=[root.sublayers indexOfObjectIdenticalTo:glyph];
+    if (bgIndex==NSNotFound || glyphIndex==NSNotFound || bgIndex>=glyphIndex) return NO;
+    KeyboardGlowPressedTint *old=objc_getAssociatedObject(keyView,&keyboardglow_pressedTintKey);
+    if (old) keyboardglow_removePressedTint(old);
 
-static void keyboardglow_removeWave(UIView *layout, CALayer *container) {
-    [container removeAllAnimations];
-    [container removeFromSuperlayer];
-    KeyboardGlowWaveSet *set=objc_getAssociatedObject(layout,&keyboardglow_waveSetKey);
-    [set.keyboardglow_waves removeObjectIdenticalTo:container];
-    if (!set.keyboardglow_waves.count)
-        objc_setAssociatedObject(layout,&keyboardglow_waveSetKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-}
+    CALayer *tint=[CALayer layer];
+    tint.name=@"KeyboardGlow.pressed-key-background";
+    tint.frame=background.frame;
+    tint.backgroundColor=color.CGColor;
+    tint.opacity=0.46;
+    CALayer *mask=[CALayer layer];
+    mask.frame=tint.bounds;
+    mask.contents=background.contents;
+    mask.contentsGravity=background.contentsGravity;
+    mask.contentsScale=background.contentsScale;
+    mask.contentsRect=background.contentsRect;
+    mask.contentsCenter=background.contentsCenter;
+    tint.mask=mask;
+    tint.zPosition=background.zPosition;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    [root insertSublayer:tint above:background];
+    [CATransaction commit];
 
-BOOL keyboardglow_showGlow(UIView *layout, CGPoint touchPoint, CGRect keyFrameInLayout, UIColor *tint) {
-    CGRect bounds=layout.bounds;
-    if (!NSThread.isMainThread || !layout.window || CGRectIsEmpty(bounds) ||
-        !isfinite(touchPoint.x) || !isfinite(touchPoint.y) || !CGRectContainsPoint(bounds,touchPoint) ||
-        ![tint isKindOfClass:UIColor.class]) return NO;
-    CGSize size=bounds.size;
-    CGPoint center=CGPointMake(touchPoint.x-CGRectGetMinX(bounds),touchPoint.y-CGRectGetMinY(bounds));
-    CGRect localKey=CGRectOffset(keyFrameInLayout,-CGRectGetMinX(bounds),-CGRectGetMinY(bounds));
-    if (!keyboardglow_canPlaceCap(keyFrameInLayout,bounds)) localKey=CGRectNull;
-    CGFloat hue=0, saturation=0, brightness=0, inputAlpha=1;
-    if ([tint getHue:&hue saturation:&saturation brightness:&brightness alpha:&inputAlpha])
-        tint=[UIColor colorWithHue:hue saturation:MIN(saturation,0.46)
-                        brightness:MIN(brightness,0.94) alpha:1.0];
-    (void)inputAlpha;
-
-    KeyboardGlowWaveSet *set=objc_getAssociatedObject(layout,&keyboardglow_waveSetKey);
-    if (!set) { set=[KeyboardGlowWaveSet new]; set.keyboardglow_waves=[NSMutableArray array];
-        objc_setAssociatedObject(layout,&keyboardglow_waveSetKey,set,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
-    const NSUInteger maxWaves=8;
-    while (set.keyboardglow_waves.count>=maxWaves) keyboardglow_removeWave(layout,set.keyboardglow_waves.firstObject);
-
-    CALayer *container=[CALayer layer];
-    container.name=@"KeyboardGlow.contour-wave";
-    container.bounds=CGRectMake(0,0,size.width,size.height);
-    container.position=CGPointMake(CGRectGetMidX(bounds),CGRectGetMidY(bounds));
-    container.masksToBounds=YES;
-    container.allowsGroupOpacity=YES;
-    container.zPosition=999;
-    [layout.layer addSublayer:container];
-    [set.keyboardglow_waves addObject:container];
-
-    CGFloat keyRadius = (!CGRectIsNull(localKey) && !CGRectIsEmpty(localKey))
-        ? MAX(CGRectGetWidth(localKey), CGRectGetHeight(localKey)) * 0.78 : 28.0;
-    CAGradientLayer *core = [CAGradientLayer layer];
-    core.name = @"KeyboardGlow.contour-core";
-    core.type = kCAGradientLayerRadial;
-    core.frame = CGRectMake(center.x-keyRadius, center.y-keyRadius, keyRadius*2.0, keyRadius*2.0);
-    core.startPoint = CGPointMake(0.5,0.5);
-    core.endPoint = CGPointMake(1.0,1.0);
-    UIColor *coreColor = [tint colorWithAlphaComponent:0.14];
-    core.colors = @[(id)coreColor.CGColor,(id)[tint colorWithAlphaComponent:0.045].CGColor,
-                    (id)UIColor.clearColor.CGColor];
-    core.locations = @[@0.0,@0.58,@1.0];
-    [container addSublayer:core];
-
-    const NSUInteger ringCount=7;
-    const CFTimeInterval ringDelay=0.018, ringDuration=0.39;
-    CGFloat phase=(CGFloat)arc4random_uniform(10000)/10000.0*2.0*M_PI;
-    UIColor *waveColor=tint;
-    for (NSUInteger ring=0; ring<ringCount; ++ring) {
-        CGFloat spacing=(CGFloat)ring*3.4;
-        UIBezierPath *p0=keyboardglow_contourPath(center,localKey,size,0,spacing,phase+ring*0.045);
-        UIBezierPath *p1=keyboardglow_contourPath(center,localKey,size,0.52,spacing,phase+0.23+ring*0.045);
-        UIBezierPath *p2=keyboardglow_contourPath(center,localKey,size,1,spacing,phase+0.43+ring*0.045);
-        CGFloat width=1.05+(CGFloat)(ring%3)*0.12;
-        CGFloat delay=(CGFloat)ring*ringDelay;
-        CAShapeLayer *halo=[CAShapeLayer layer];
-        halo.name=@"KeyboardGlow.contour-halo"; halo.frame=container.bounds;
-        halo.fillColor=UIColor.clearColor.CGColor;
-        halo.strokeColor=[[waveColor colorWithAlphaComponent:0.15] CGColor];
-        halo.lineWidth=width*5.0; halo.lineJoin=kCALineJoinRound; halo.lineCap=kCALineCapRound;
-        CAShapeLayer *line=[CAShapeLayer layer];
-        line.name=@"KeyboardGlow.contour-line"; line.frame=container.bounds;
-        line.fillColor=UIColor.clearColor.CGColor;
-        line.strokeColor=[[waveColor colorWithAlphaComponent:0.78] CGColor];
-        line.lineWidth=width; line.lineJoin=kCALineJoinRound; line.lineCap=kCALineCapRound;
-        [container addSublayer:halo]; [container addSublayer:line];
-        NSArray *paths=@[(__bridge id)p0.CGPath,(__bridge id)p1.CGPath,(__bridge id)p2.CGPath];
-        NSArray *times=@[@0,@0.58,@1];
-        for (CAShapeLayer *shape in @[halo,line]) {
-            shape.path=p0.CGPath;
-            shape.opacity=0;
-            CAKeyframeAnimation *pathAnim=[CAKeyframeAnimation animationWithKeyPath:@"path"];
-            pathAnim.values=paths; pathAnim.keyTimes=times; pathAnim.duration=ringDuration;
-            pathAnim.fillMode=kCAFillModeBoth;
-            pathAnim.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
-            CAKeyframeAnimation *alpha=[CAKeyframeAnimation animationWithKeyPath:@"opacity"];
-            alpha.values= shape==line ? @[@0.84,@0.40,@0] : @[@0.46,@0.20,@0];
-            alpha.keyTimes=times; alpha.duration=ringDuration;
-            alpha.fillMode=kCAFillModeBoth;
-            CAAnimationGroup *group=[CAAnimationGroup animation];
-            group.animations=@[pathAnim,alpha]; group.duration=ringDuration;
-            group.beginTime=CACurrentMediaTime()+delay; group.fillMode=kCAFillModeForwards;
-            group.removedOnCompletion=NO;
-            [shape addAnimation:group forKey:@"KeyboardGlow.contour-flow"];
-        }
-    }
-    __weak UIView *weakLayout=layout; __weak CALayer *weakContainer=container;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)((ringDuration+(ringCount-1)*ringDelay+0.08)*NSEC_PER_SEC)),
-                   dispatch_get_main_queue(),^{
-        UIView *strongLayout=weakLayout; CALayer *strongContainer=weakContainer;
-        if (strongLayout && strongContainer) keyboardglow_removeWave(strongLayout,strongContainer);
-    });
+    KeyboardGlowPressedTint *state=[KeyboardGlowPressedTint new];
+    state.keyboardglow_keyView=keyView;
+    state.keyboardglow_layout=layout;
+    state.keyboardglow_tint=tint;
+    objc_setAssociatedObject(keyView,&keyboardglow_pressedTintKey,state,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    KeyboardGlowPressedTintSet *set=objc_getAssociatedObject(layout,&keyboardglow_pressedTintSetKey);
+    if (!set) { set=[KeyboardGlowPressedTintSet new]; set.keyboardglow_active=[NSMutableArray array];
+        objc_setAssociatedObject(layout,&keyboardglow_pressedTintSetKey,set,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+    while (set.keyboardglow_active.count>=8) keyboardglow_removePressedTint(set.keyboardglow_active.firstObject);
+    [set.keyboardglow_active addObject:state];
     return YES;
 }
 
+void keyboardglow_fadePressedKey(UIView *keyView) {
+    if (!NSThread.isMainThread || !keyView) return;
+    KeyboardGlowPressedTint *state=objc_getAssociatedObject(keyView,&keyboardglow_pressedTintKey);
+    CALayer *tint=state.keyboardglow_tint;
+    if (!state || !tint || tint.superlayer!=keyView.layer) { keyboardglow_removePressedTint(state); return; }
+    float visible=tint.presentationLayer ? tint.presentationLayer.opacity : tint.opacity;
+    [tint removeAllAnimations];
+    CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"opacity"];
+    const CFTimeInterval maximumFadeDuration=1.8;
+    fade.fromValue=@(visible); fade.toValue=@0; fade.duration=maximumFadeDuration;
+    fade.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    [CATransaction begin];
+    [CATransaction setCompletionBlock:^{
+        if (objc_getAssociatedObject(keyView,&keyboardglow_pressedTintKey)==state)
+            keyboardglow_removePressedTint(state);
+    }];
+    [CATransaction setDisableActions:YES]; tint.opacity=0;
+    [CATransaction setDisableActions:NO];
+    [tint addAnimation:fade forKey:@"KeyboardGlow.pressed-key-fade"];
+    [CATransaction commit];
+}
+
 void keyboardglow_endGlow(UIView *layout, BOOL clearAll) {
-    if (!NSThread.isMainThread) return;
-    if (!clearAll) return; // touch-up must not truncate a running wave
-    KeyboardGlowWaveSet *set=objc_getAssociatedObject(layout,&keyboardglow_waveSetKey);
-    for (CALayer *wave in set.keyboardglow_waves.copy) keyboardglow_removeWave(layout,wave);
+    if (!NSThread.isMainThread || !clearAll) return;
+    KeyboardGlowPressedTintSet *set=objc_getAssociatedObject(layout,&keyboardglow_pressedTintSetKey);
+    for (KeyboardGlowPressedTint *state in set.keyboardglow_active.copy) keyboardglow_removePressedTint(state);
 }
