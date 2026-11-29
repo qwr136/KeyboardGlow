@@ -77,7 +77,9 @@ class KeyboardGlowRegressions(unittest.TestCase):
         self.assertIn('insertSublayer:tint above:bg', ui)
         self.assertNotRegex(ui, r'\b(?:glyph|bg)\.contents\s*=')
         self.assertIn('removeFromSuperlayer', ui)
-        self.assertIn('release.duration = 0.28', ui)
+        self.assertIn('release.duration = 0.46', ui)
+        self.assertIn('collapseWave.values = @[[NSValue valueWithCGPoint:currentEnd], [NSValue valueWithCGPoint:collapse]]', ui)
+        self.assertIn('KeyboardGlow.collapse', ui)
         self.assertIn('CAGradientLayerTypeRadial', ui) if 'CAGradientLayerTypeRadial' in ui else self.assertIn('kCAGradientLayerRadial', ui)
         self.assertIn('keyboardglow_showGlow', ui)
 
@@ -121,7 +123,11 @@ class KeyboardGlowRegressions(unittest.TestCase):
         end = hook.index('%end', start)
         body = hook[start:end]
         self.assertEqual(body.count('%orig'), 1)
-        self.assertLess(body.index('%orig'), body.index('keyboardglow_styleCap((UIView *)self)'))
+        self.assertIn('keyboardglow_scheduleKeyRestyle((UIView *)self)', body)
+        self.assertLess(body.index('%orig'), body.index('keyboardglow_scheduleKeyRestyle((UIView *)self)'))
+        schedule = hook[hook.index('static void keyboardglow_scheduleKeyRestyle'):hook.index('static void keyboardglow_refreshLayout')]
+        self.assertIn('dispatch_async(dispatch_get_main_queue()', schedule)
+        self.assertIn('keyboardglow_styleCap(strongView)', schedule)
         prepare = hook.index('- (void)prepareForDisplay')
         endPrepare = hook.index('%end', prepare)
         self.assertLess(hook.index('%orig', prepare, endPrepare),
@@ -183,6 +189,9 @@ class KeyboardGlowRegressions(unittest.TestCase):
             self.assertIn('KEYBOARDGLOW_REST_' + role, policy)
             self.assertIn('keyboardglow_restingRole(', native)
         self.assertIn('keyboardglow_restKeyRole(key, state)', hook)
+        self.assertIn('keyboardglow_keyHasName(key, @[@"Delete-Key", @"Backspace-Key", @"Delete", @"Backspace"])', hook)
+        self.assertNotIn('BOOL isDelete = type == 3', hook)
+        self.assertNotIn('displayType == 3 || isDelete', policy)
         self.assertIn('if (!role)', hook)
         self.assertIn('[keyTint colorWithAlphaComponent:0.20]', hook)
 
@@ -210,7 +219,8 @@ class KeyboardGlowRegressions(unittest.TestCase):
         self.assertIn('glow.frame = bounds', effects)
         self.assertIn('wave.values = @[[NSValue valueWithCGPoint:start], [NSValue valueWithCGPoint:expandedEnd]]', effects)
         self.assertIn('glow.locations = @[@0.0, @0.56, @1.0]', effects)
-        self.assertIn('release.duration = 0.28', effects)
+        self.assertIn('release.duration = 0.46', effects)
+        self.assertIn('collapseWave.values = @[[NSValue valueWithCGPoint:currentEnd], [NSValue valueWithCGPoint:collapse]]', effects)
         self.assertIn('current.unsignedIntegerValue == generation', effects)
 
     def test_shared_directory_permissions_are_staged_not_postinst_dependent(self):

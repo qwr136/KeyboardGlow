@@ -205,10 +205,21 @@ void keyboardglow_endGlow(UIView *layout, BOOL fade) {
         objc_setAssociatedObject(layout, &keyboardglow_pressGlowKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return;
     }
-    float start = glow.presentationLayer ? glow.presentationLayer.opacity : glow.opacity;
+    CAGradientLayer *presentation = (CAGradientLayer *)glow.presentationLayer;
+    float startOpacity = presentation ? presentation.opacity : glow.opacity;
+    CGPoint origin = presentation ? presentation.startPoint : glow.startPoint;
+    CGPoint currentEnd = presentation ? presentation.endPoint : glow.endPoint;
+    CGPoint collapse = CGPointMake(origin.x + (currentEnd.x-origin.x)*0.012,
+                                   origin.y + (currentEnd.y-origin.y)*0.012);
     [glow removeAllAnimations];
+    CAKeyframeAnimation *collapseWave = [CAKeyframeAnimation animationWithKeyPath:@"endPoint"];
+    collapseWave.values = @[[NSValue valueWithCGPoint:currentEnd], [NSValue valueWithCGPoint:collapse]];
+    collapseWave.keyTimes = @[@0, @1];
+    collapseWave.duration = 0.46;
+    collapseWave.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn];
+    [glow addAnimation:collapseWave forKey:@"KeyboardGlow.collapse"];
     CABasicAnimation *release = [CABasicAnimation animationWithKeyPath:@"opacity"];
-    release.fromValue = @(start); release.toValue = @0; release.duration = 0.28;
+    release.fromValue = @(startOpacity); release.toValue = @0; release.duration = 0.46;
     release.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
     [CATransaction begin];
     [CATransaction setCompletionBlock:^{
@@ -219,7 +230,9 @@ void keyboardglow_endGlow(UIView *layout, BOOL fade) {
             objc_setAssociatedObject(layout, &keyboardglow_pressGlowKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
     }];
-    [CATransaction setDisableActions:YES]; glow.opacity = 0;
+    [CATransaction setDisableActions:YES];
+    glow.endPoint = collapse;
+    glow.opacity = 0;
     [CATransaction setDisableActions:NO];
     [glow addAnimation:release forKey:@"KeyboardGlow.release"];
     [CATransaction commit];

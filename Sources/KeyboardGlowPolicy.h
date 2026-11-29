@@ -47,11 +47,11 @@ enum keyboardglow_resting_key_role {
     KEYBOARDGLOW_REST_RETURN = 5
 };
 
-static inline int keyboardglow_restingRole(int displayType, bool isSpace, bool isNumberPlane,
+static inline int keyboardglow_restingRole(bool isShift, bool isSpace, bool isNumberPlane,
                                            bool isDelete, bool isReturn) {
+    if (isShift) return KEYBOARDGLOW_REST_SHIFT;
     if (isSpace) return KEYBOARDGLOW_REST_SPACE;
-    if (displayType == 23) return KEYBOARDGLOW_REST_SHIFT;
-    if (displayType == 3 || isDelete) return KEYBOARDGLOW_REST_DELETE;
+    if (isDelete) return KEYBOARDGLOW_REST_DELETE;
     if (isNumberPlane) return KEYBOARDGLOW_REST_NUMBER;
     if (isReturn) return KEYBOARDGLOW_REST_RETURN;
     return KEYBOARDGLOW_REST_NONE;

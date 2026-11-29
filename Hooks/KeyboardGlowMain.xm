@@ -181,17 +181,21 @@ static BOOL keyboardglow_actionKey(id key, KeyboardGlowLayoutState *state) {
         true, UIReturnKeySearch, UIReturnKeySend, UIReturnKeyDone) != 0;
 }
 
+static BOOL keyboardglow_keyHasName(id key, NSArray<NSString *> *names) {
+    id raw = keyboardglow_object(key, @selector(name));
+    return [raw isKindOfClass:NSString.class] && [names containsObject:raw];
+}
+
 static const char *keyboardglow_restKeyRole(id key, KeyboardGlowLayoutState *state) {
-    id rawName = keyboardglow_object(key, @selector(name));
-    BOOL isSpace = [rawName isKindOfClass:NSString.class] && [rawName isEqualToString:@"Space-Key"];
-    int type = keyboardglow_int(key, @selector(displayType));
-    BOOL isDelete = type == 3;
+    BOOL isSpace = keyboardglow_keyHasName(key, @[@"Space-Key"]);
+    BOOL isShift = keyboardglow_keyHasName(key, @[@"Shift-Key", @"Shift"]);
+    BOOL isDelete = keyboardglow_keyHasName(key, @[@"Delete-Key", @"Backspace-Key", @"Delete", @"Backspace"]);
     id title = keyboardglow_object(key, @selector(overrideDisplayString));
     if (![title isKindOfClass:NSString.class] || ![(NSString *)title length])
         title = keyboardglow_object(key, @selector(displayString));
     BOOL isNumber = [title isKindOfClass:NSString.class] &&
         ([(NSString *)title isEqualToString:@"123"] || [(NSString *)title isEqualToString:@"ABC"]);
-    int role = keyboardglow_restingRole(type, isSpace, isNumber, isDelete, keyboardglow_actionKey(key, state));
+    int role = keyboardglow_restingRole(isShift, isSpace, isNumber, isDelete, keyboardglow_actionKey(key, state));
     switch (role) {
         case KEYBOARDGLOW_REST_SHIFT: return "shift";
         case KEYBOARDGLOW_REST_NUMBER: return "number-plane";
@@ -251,6 +255,15 @@ static void keyboardglow_styleCap(UIView *view) {
                           restRoles, sizeof(restRoles)/sizeof(restRoles[0]));
     layers.keyboardglow_background = nil;
     layers.keyboardglow_glyph = nil;
+}
+
+static void keyboardglow_scheduleKeyRestyle(UIView *view) {
+    if (!view) return;
+    __weak UIView *weakView = view;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIView *strongView = weakView;
+        if (strongView.window && keyboardglow_enabled) keyboardglow_styleCap(strongView);
+    });
 }
 
 static void keyboardglow_refreshLayout(UIView *layout, BOOL remove) {
@@ -389,7 +402,9 @@ static void keyboardglow_refreshConfiguration(void) {
     %orig;
     // UIKit replaces the key model/layers while entering or leaving pressed state.
     // Reapply only after the new key and its native render layers are ready.
-    keyboardglow_styleCap((UIView *)self);
+    // UIKit may enqueue the native keycap redraw after this hook returns. Reapply
+    // the custom space title on the next main-loop turn, after that redraw lands.
+    keyboardglow_scheduleKeyRestyle((UIView *)self);
 }
 %end
 %end
