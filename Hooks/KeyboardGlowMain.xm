@@ -3,6 +3,7 @@
 #import "KeyboardGlowPreferences.h"
 #import "KeyboardGlowPrivate.h"
 #import "KeyboardGlowEffects.h"
+#import "KeyboardGlowNative.h"
 #import "KeyboardGlowStyle.h"
 #import "KeyboardGlowPolicy.h"
 #import "KeyboardGlowLogging.h"
@@ -371,6 +372,7 @@ static void keyboardglow_styleCap(UIView *view) {
     UIView *layout = view.window ? keyboardglow_layoutOf(view) : nil;
     KeyboardGlowLayoutState *state = keyboardglow_state(layout);
     id key = keyboardglow_object(view, @selector(key));
+    keyboardglow_nativeBindKey(view,key,keyboardglow_object(view,@selector(keyplane)),layout);
     BOOL namedSpace = [key isKindOfClass:keyboardglow_treeClass] &&
         keyboardglow_keyHasName(key, @[@"Space-Key"]);
     BOOL transientSpaceLayout=NO;
@@ -421,7 +423,9 @@ static void keyboardglow_styleCap(UIView *view) {
     UIColor *keyTint = keyboardglow_randomKeysEnabled ? keyboardglow_colorForKey(key, view) : nil;
     UIColor *color = keyTint ? [keyTint colorWithAlphaComponent:0.20] : nil;
     if (isSpace && keyboardglow_spaceTitle.length) {
-        title = keyboardglow_spaceTitle;
+        BOOL nativeSpace=keyboardglow_nativeSpaceActive(key);
+        title = nativeSpace ? nil : keyboardglow_spaceTitle;
+        if (nativeSpace) keyboardglow_diagSpaceView(view,"native-space-renderer-active");
     } else if (isReturn && keyboardglow_returnColor) {
         color = keyboardglow_returnColor;
     }
@@ -471,7 +475,10 @@ static void keyboardglow_refreshLayout(UIView *layout, BOOL remove) {
         if (remove) {
             objc_setAssociatedObject(view, &keyboardglow_lastSafeLayoutKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             keyboardglow_restoreKey(view);
-        } else keyboardglow_styleCap(view);
+        } else {
+            keyboardglow_styleCap(view);
+        }
+        [view.layer setNeedsDisplay];
     }
 }
 
@@ -483,6 +490,7 @@ static void keyboardglow_refreshConfiguration(void) {
     id randomKeys = [config keyboardglow_valueForKey:@"randomRestKeysEnabled" defaultValue:@NO];
     keyboardglow_randomKeysEnabled = [randomKeys isKindOfClass:NSNumber.class] && [randomKeys boolValue];
     keyboardglow_spaceTitle = keyboardglow_validTitle([config keyboardglow_valueForKey:@"spaceTitle" defaultValue:nil]);
+    keyboardglow_nativeConfigure(keyboardglow_enabled, keyboardglow_spaceTitle);
     id colorValue = [config keyboardglow_valueForKey:@"returnColor" defaultValue:nil];
     if (![config keyboardglow_hasValueForKey:@"returnColor"]) {
         id legacySearch = [config keyboardglow_valueForKey:@"searchColor" defaultValue:nil];
@@ -516,6 +524,7 @@ static void keyboardglow_refreshConfiguration(void) {
         // Refresh the suite snapshot once on keyboard presentation. App and extension
         // sandboxes can observe preference writes at different times than Settings.
         [[KeyboardGlowConfig keyboardglow_shared] keyboardglow_reload];
+        keyboardglow_nativeLayout(layout,YES);
         KeyboardGlowLayoutState *state = keyboardglow_state(layout);
         if (!state) {
             state = [KeyboardGlowLayoutState new];
@@ -569,6 +578,7 @@ static void keyboardglow_refreshConfiguration(void) {
     if (!NSThread.isMainThread) return;
     UIView *layout = (UIView *)self;
     if (!layout.window) {
+        keyboardglow_nativeLayout(layout,YES);
         keyboardglow_endGlow(layout, YES);
         keyboardglow_refreshLayout(layout, YES);
         keyboardglow_state(layout).keyboardglow_safe = NO;
@@ -707,6 +717,10 @@ static void keyboardglow_schedulePressedTintRetry(UIView *layout, KeyboardGlowWe
 %group KeyboardGlowTouch
 %hook UIKeyboardLayoutStar
 - (void)touchDownWithKey:(id)key withTouchInfo:(id)touch atPoint:(CGPoint)point executionContext:(id)ctx {
+    if (NSThread.isMainThread && keyboardglow_enabled && [key isKindOfClass:keyboardglow_treeClass]) {
+        UIView *nativeLayout=(UIView *)self;
+        keyboardglow_nativeBindKey(nil,key,keyboardglow_object(nativeLayout,@selector(keyplane)),nativeLayout);
+    }
     %orig;
     if (!NSThread.isMainThread) return;
     UIView *layout=(UIView *)self;
@@ -742,7 +756,9 @@ static void keyboardglow_schedulePressedTintRetry(UIView *layout, KeyboardGlowWe
     }
     if (isSpace) keyboardglow_diagSpaceView(cap,cap?"touch-down":"touch-down-no-key-view");
     CGRect keyFrame=CGRectNull;
-    if (cap && cap.window==layout.window) {
+    CGFloat nativeRadius=0; UIRectCorner nativeCorners=0;
+    BOOL nativeGeometry=keyboardglow_nativeGeometry(key,layout,point,&keyFrame,&nativeRadius,&nativeCorners);
+    if (!nativeGeometry && cap && cap.window==layout.window) {
         CGRect converted=[cap convertRect:cap.bounds toView:layout];
         if (keyboardglow_canPlaceCap(converted,layout.bounds)) keyFrame=converted;
     }
@@ -750,10 +766,8 @@ static void keyboardglow_schedulePressedTintRetry(UIView *layout, KeyboardGlowWe
         SEL padded=@selector(paddedFrame);
         if (keyboardglow_matches(key,padded,@encode(CGRect))) {
             CGRect rect=((CGRect(*)(id,SEL))objc_msgSend)(key,padded);
-            CGFloat inset=MIN(2.0,MIN(CGRectGetWidth(rect),CGRectGetHeight(rect))*0.08);
-            CGRect visible=CGRectInset(rect,inset,inset);
-            if (keyboardglow_canPlaceCap(visible,layout.bounds) && CGRectContainsPoint(rect,point))
-                keyFrame=visible;
+            if (keyboardglow_canPlaceCap(rect,layout.bounds) && CGRectContainsPoint(rect,point))
+                keyFrame=rect;
         }
     }
     KeyboardGlowWeakViewBox *box=[KeyboardGlowWeakViewBox new];
@@ -771,8 +785,10 @@ static void keyboardglow_schedulePressedTintRetry(UIView *layout, KeyboardGlowWe
     const char *layerReason="key-view-unavailable";
     BOOL shown=cap && keyboardglow_applyPressedTint(layout,box,&layerReason);
     if (!shown && box.keyboardglow_hasFrame) {
-        BOOL frameTinted=keyboardglow_showPressedFrame(layout,box.keyboardglow_frameInLayout,box.keyboardglow_color,&layerReason);
-        if (frameTinted) keyboardglow_diag("pressed-key-frame-fallback-applied",layerReason);
+        BOOL frameTinted=nativeGeometry
+            ? keyboardglow_showPressedGeometry(layout,box.keyboardglow_frameInLayout,nativeRadius,nativeCorners,box.keyboardglow_color,&layerReason)
+            : keyboardglow_showPressedFrame(layout,box.keyboardglow_frameInLayout,box.keyboardglow_color,&layerReason);
+        if (frameTinted) keyboardglow_diag(nativeGeometry?"pressed-key-native-geometry-applied":"pressed-key-frame-fallback-applied",layerReason);
         shown=frameTinted;
     }
     if (shown) {
@@ -813,12 +829,17 @@ static BOOL keyboardglow_supportedHost(void) {
 
 static id keyboardglow_runtimeObserver, keyboardglow_activeObserver, keyboardglow_preferencesObserver;
 
+static BOOL keyboardglow_nativeLayoutSafeNow(UIView *layout) {
+    return keyboardglow_enabled && keyboardglow_stateSafeNow(keyboardglow_state(layout));
+}
+
 static void keyboardglow_tryInstallKeyboardHooks(void) {
     if (!NSThread.isMainThread) {
         dispatch_async(dispatch_get_main_queue(), ^{ keyboardglow_tryInstallKeyboardHooks(); });
         return;
     }
     if (!keyboardglow_supportedHost()) return;
+    keyboardglow_installNativeRendering(keyboardglow_nativeLayoutSafeNow);
     Class layout = objc_getClass("UIKeyboardLayoutStar");
     Class keyView = objc_getClass("UIKBKeyView");
     Class tree = objc_getClass("UIKBTree");

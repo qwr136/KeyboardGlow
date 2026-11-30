@@ -1,0 +1,42 @@
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+class NativeRenderingTests(unittest.TestCase):
+    def test_native_context_revalidates_identity_and_safety(self):
+        text = (ROOT/'Sources/KeyboardGlowNative.m').read_text()
+        for token in ('NSThread.isMainThread', 'keyboardglow_nativeSafeNow(layout)',
+                      'keyboardglow_nativeGeneration', 'ctx.keyboardglow_window==layout.window',
+                      'keyboardglow_nativeObject(layout,@"keyplane")==ctx.keyboardglow_plane',
+                      '@"Space-Key"', 'objc_copyClassList', 'keyboardglow_ownSignature',
+                      'class_replaceMethod', 'cacheKeysForRenderFlags:', 'traitsForKey:onKeyplane:',
+                      'keyboardglow_nativeFactoryControlled', 'keyboardglow_nativeTraitsCopy',
+                      'keyboardglow_nativeFinishTicket', 'copyWithZone:NULL',
+                      'com.minis.keyboardglow.space:', 'OBJC_ASSOCIATION_RETAIN_NONATOMIC'):
+            self.assertIn(token, text)
+        self.assertNotIn('setDisplayString:', text)
+        self.assertNotIn('setValue:', text)
+        self.assertNotIn('MSHookMemory', text)
+
+    def test_plain_contents_never_mutates_original(self):
+        text = (ROOT/'Sources/KeyboardGlowEffects.m').read_text()
+        plain = text[text.index('id keyboardglow_copyPlainDisplayContents'):]
+        self.assertIn('object_getClass(original)!=contentsClass', plain)
+        self.assertIn('fresh==original', plain)
+        self.assertIn('[text length]', plain)
+        for token in ('displayPathType', 'displayStringImage', 'secondaryDisplayStrings',
+                      'variantDisplayContents', 'forceImageKeycap', 'bundlePathOverride',
+                      'fallbackContents', 'keyboardglow_plainAuxiliaryEmpty'):
+            self.assertIn(token, plain)
+        self.assertIn('objc_msgSend)(fresh,@selector(setDisplayString:)', plain)
+        self.assertNotIn('objc_msgSend)(original,@selector(setDisplayString:)', plain)
+
+    def test_uikit_is_build_gate(self):
+        text=(ROOT/'.github/workflows/build.yml').read_text()
+        self.assertLess(text.index('run: sh tests/run_effects_uikit_tests.sh reports/uikit'),
+                        text.index('- name: Build Package'))
+        self.assertNotIn('continue-on-error',text)
+
+if __name__ == '__main__':
+    unittest.main()

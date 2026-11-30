@@ -101,6 +101,9 @@ jobs:
         id: toolchain_host
         run: python3 scripts/toolchain.py select-xcode --github-env
 
+      - name: Execute production Effects in real Simulator UIKit
+        run: sh tests/run_effects_uikit_tests.sh reports/uikit
+
       - name: Restore verified source and download cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:

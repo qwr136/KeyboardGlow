@@ -12,6 +12,9 @@
 FOUNDATION_EXPORT void keyboardglow_applyKeyAppearance(UIView *key, KeyboardGlowLayers *layers,
                                                         NSString *title, UIColor *color);
 FOUNDATION_EXPORT void keyboardglow_restoreKey(UIView *key);
+FOUNDATION_EXPORT id keyboardglow_copyPlainDisplayContents(id original, Class contentsClass, NSString *title);
+FOUNDATION_EXPORT BOOL keyboardglow_showPressedGeometry(UIView *layout, CGRect frame,
+    CGFloat radius, UIRectCorner corners, UIColor *color, const char **reason);
 FOUNDATION_EXPORT BOOL keyboardglow_showPressedKey(UIView *layout, UIView *keyView,
                                                        KeyboardGlowLayers *layers, UIColor *color,
                                                        const char **reason);

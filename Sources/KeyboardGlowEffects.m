@@ -1,3 +1,4 @@
+#import "KeyboardGlowPrivate.h"
 #import "KeyboardGlowEffects.h"
 #import "KeyboardGlowPolicy.h"
 #import "KeyboardGlowStyle.h"
@@ -248,9 +249,16 @@ BOOL keyboardglow_showPressedKey(UIView *layout, UIView *keyView,
 }
 
 BOOL keyboardglow_showPressedFrame(UIView *layout, CGRect frame, UIColor *color, const char **reason) {
+    return keyboardglow_showPressedGeometry(layout, frame, MIN(9.0,frame.size.height*0.24),
+                                           UIRectCornerAllCorners, color, reason);
+}
+
+BOOL keyboardglow_showPressedGeometry(UIView *layout, CGRect frame, CGFloat radius,
+                                      UIRectCorner corners, UIColor *color, const char **reason) {
     if (reason) *reason = "pressed-key-frame-invalid";
     if (!NSThread.isMainThread || !layout.window || ![color isKindOfClass:UIColor.class] ||
-        !keyboardglow_canPlaceCap(frame, layout.bounds)) return NO;
+        !keyboardglow_canPlaceCap(frame, layout.bounds) || !isfinite(radius) || radius<0 ||
+        radius>MIN(frame.size.width,frame.size.height)/2 || (corners & ~UIRectCornerAllCorners)) return NO;
     KeyboardGlowPressedTint *old = objc_getAssociatedObject(layout, &keyboardglow_pressedLayoutTintKey);
     if (old) keyboardglow_removePressedTint(old);
     CALayer *tint = [CALayer layer];
@@ -260,8 +268,8 @@ BOOL keyboardglow_showPressedFrame(UIView *layout, CGRect frame, UIColor *color,
     tint.opacity = 0.42;
     CAShapeLayer *mask = [CAShapeLayer layer];
     mask.frame = tint.bounds;
-    mask.path = [UIBezierPath bezierPathWithRoundedRect:mask.bounds
-                                           cornerRadius:MIN(9.0, mask.bounds.size.height * 0.24)].CGPath;
+    mask.path = [UIBezierPath bezierPathWithRoundedRect:mask.bounds byRoundingCorners:corners
+                                          cornerRadii:CGSizeMake(radius,radius)].CGPath;
     tint.mask = mask;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -325,4 +333,50 @@ void keyboardglow_endGlow(UIView *layout, BOOL clearAll) {
     if (!NSThread.isMainThread || !clearAll) return;
     KeyboardGlowPressedTintSet *set=objc_getAssociatedObject(layout,&keyboardglow_pressedTintSetKey);
     for (KeyboardGlowPressedTint *state in set.keyboardglow_active.copy) keyboardglow_removePressedTint(state);
+}
+
+// An empty fallback is allocated even for ordinary text by UIKBRenderFactory.
+// Permit only that empty value (and empty arrays), not a hidden alternate glyph.
+static BOOL keyboardglow_plainAuxiliaryEmpty(id object, Class contentsClass, BOOL permitFallback) {
+    for (NSString *name in @[@"displayStringImage",@"bundlePathOverride"])
+        if (((id(*)(id,SEL))objc_msgSend)(object,NSSelectorFromString(name))) return NO;
+    for (NSString *name in @[@"secondaryDisplayStrings",@"secondaryDisplayStringImages",@"variantDisplayContents",@"highlightedVariantsList"]) {
+        id value=((id(*)(id,SEL))objc_msgSend)(object,NSSelectorFromString(name));
+        if (value && (![value isKindOfClass:NSArray.class] || [value count]!=0)) return NO;
+    }
+    id fallback=((id(*)(id,SEL))objc_msgSend)(object,@selector(fallbackContents));
+    if (!fallback) return YES;
+    if (!permitFallback || object_getClass(fallback)!=contentsClass || fallback==object) return NO;
+    id text=((id(*)(id,SEL))objc_msgSend)(fallback,@selector(displayString));
+    if (text && (![text isKindOfClass:NSString.class] || [text length])) return NO;
+    for (NSString *name in @[@"forceImageKeycap",@"stringKeycapOverImage",@"fillPath",@"force1xImages",@"flipImageHorizontally"])
+        if (((BOOL(*)(id,SEL))objc_msgSend)(fallback,NSSelectorFromString(name))) return NO;
+    if (((long long(*)(id,SEL))objc_msgSend)(fallback,@selector(displayPathType))!=0) return NO;
+    return keyboardglow_plainAuxiliaryEmpty(fallback,contentsClass,NO);
+}
+
+// UIKBKeyDisplayContents is a display value, not the input key model. Preserve
+// the native object, and decline image/variant/secondary representations.
+id keyboardglow_copyPlainDisplayContents(id original, Class contentsClass, NSString *title) {
+    if (!NSThread.isMainThread || !original || object_getClass(original)!=contentsClass ||
+        ![title isKindOfClass:NSString.class] || !title.length || title.length>128) return nil;
+    const char *oa[]={"@"};
+    if (!keyboardglow_signature(class_getClassMethod(contentsClass,@selector(displayContents)),"@",NULL,0) ||
+        !keyboardglow_signature(class_getInstanceMethod(contentsClass,@selector(setDisplayString:)),"v",oa,1)) return nil;
+    for (NSString *name in @[@"displayString",@"displayStringImage",@"secondaryDisplayStrings",
+            @"secondaryDisplayStringImages",@"variantDisplayContents",@"highlightedVariantsList",
+            @"fallbackContents",@"bundlePathOverride"])
+        if (!keyboardglow_signature(class_getInstanceMethod(contentsClass,NSSelectorFromString(name)),"@",NULL,0)) return nil;
+    for (NSString *name in @[@"forceImageKeycap",@"stringKeycapOverImage",@"fillPath",@"force1xImages",@"flipImageHorizontally"])
+        if (!keyboardglow_signature(class_getInstanceMethod(contentsClass,NSSelectorFromString(name)),@encode(BOOL),NULL,0) ||
+            ((BOOL(*)(id,SEL))objc_msgSend)(original,NSSelectorFromString(name))) return nil;
+    if (!keyboardglow_signature(class_getInstanceMethod(contentsClass,@selector(displayPathType)),@encode(long long),NULL,0) ||
+        ((long long(*)(id,SEL))objc_msgSend)(original,@selector(displayPathType))!=0) return nil;
+    id text=((id(*)(id,SEL))objc_msgSend)(original,@selector(displayString));
+    if (![text isKindOfClass:NSString.class] || ![text length]) return nil;
+    if (!keyboardglow_plainAuxiliaryEmpty(original,contentsClass,YES)) return nil;
+    id fresh=((id(*)(id,SEL))objc_msgSend)(contentsClass,@selector(displayContents));
+    if (!fresh || fresh==original || object_getClass(fresh)!=contentsClass) return nil;
+    ((void(*)(id,SEL,id))objc_msgSend)(fresh,@selector(setDisplayString:),[title copy]);
+    return fresh;
 }
