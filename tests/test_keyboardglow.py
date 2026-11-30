@@ -254,7 +254,7 @@ class KeyboardGlowRegressions(unittest.TestCase):
         self.assertIn('keyboardglow_fadePressedKey(keyView)', hook)
         self.assertIn('[view isDescendantOfView:layout]', hook)
         self.assertIn('sameSafeContext', hook)
-        self.assertIn('layoutState.keyboardglow_lastSafeSpaceTime)<=2.0', hook)
+        self.assertIn('keyboardglow_safeTime)<=3.0', hook)
         self.assertIn('fade.duration = maximumFadeDuration', effects)
         self.assertIn('maximumFadeDuration = 1.8', effects)
         self.assertIn('pressed-key-frame-fallback-applied', hook)
@@ -263,7 +263,7 @@ class KeyboardGlowRegressions(unittest.TestCase):
         self.assertIn('CGRectContainsPoint(rect,point)', hook)
         self.assertIn('willRetry ? "bounded-main-queue" : "none-no-keyview"', touch)
         fallback = effects[effects.index('BOOL keyboardglow_showPressedFrame'):effects.index('static void keyboardglow_fadePressedTintState')]
-        self.assertIn('tint.opacity = 0.20', fallback)
+        self.assertIn('tint.opacity = 0.42', fallback)
         self.assertIn('cornerRadius:MIN(9.0, mask.bounds.size.height * 0.24)', fallback)
         self.assertIn('keyboardglow_resourcePath(@"/Library/KeyboardGlow/diagnostics.log")', source('Sources/KeyboardGlowPaths.h'))
         self.assertNotIn('keyboardglow_showGlow(', effects)

@@ -218,7 +218,7 @@ BOOL keyboardglow_showPressedKey(UIView *layout, UIView *keyView,
     tint.name=@"KeyboardGlow.pressed-key-background";
     tint.frame=background.frame;
     tint.backgroundColor=color.CGColor;
-    tint.opacity=0.46;
+    tint.opacity=0.62;
     CALayer *mask=[CALayer layer];
     mask.frame=tint.bounds;
     mask.contents=background.contents;
@@ -257,7 +257,7 @@ BOOL keyboardglow_showPressedFrame(UIView *layout, CGRect frame, UIColor *color,
     tint.name = @"KeyboardGlow.pressed-key-frame-fallback";
     tint.frame = frame;
     tint.backgroundColor = color.CGColor;
-    tint.opacity = 0.20;
+    tint.opacity = 0.42;
     CAShapeLayer *mask = [CAShapeLayer layer];
     mask.frame = tint.bounds;
     mask.path = [UIBezierPath bezierPathWithRoundedRect:mask.bounds
