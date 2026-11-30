@@ -80,8 +80,8 @@ static void keyboardglow_uikitRecoveryCases(void) {
     });
     keyboardglow_uikitCase(@"release-handoff-reuses-original-view-only-after-normal-restoration", ^{
         keyboardglow_uikitReset(); KeyboardGlowUIKitKGFixture *f=keyboardglow_uikitFixture();
-        f.layers.keyboardglow_background.transform=CATransform3DMakeScale(1.35,1.35,1);
-        f.layers.keyboardglow_glyph.transform=CATransform3DMakeScale(1.35,1.35,1);
+        f.layers.keyboardglow_background.transform=CATransform3DMakeScale(1.02,1.02,1);
+        f.layers.keyboardglow_glyph.transform=CATransform3DMakeScale(1.02,1.02,1);
         keyboardglow_showPressedKey(layout,f.key,f.layers,UIColor.systemGreenColor,NULL);
         CALayer *popupTint=keyboardglow_uikitNamed(f.key.layer,@"KeyboardGlow.pressed-key-background");
         keyboardglow_uikitCheck(CATransform3DEqualToTransform(popupTint.transform,f.layers.keyboardglow_background.transform),@"press tint follows popup transform");
