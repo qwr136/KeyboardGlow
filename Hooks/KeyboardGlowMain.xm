@@ -28,6 +28,9 @@
 @property(nonatomic) NSUInteger keyboardglow_lastSafeSpaceGeneration;
 @property(nonatomic) NSInteger keyboardglow_lastSafeKeyboardType;
 @property(nonatomic) BOOL keyboardglow_hasLastSafeKeyboardType;
+@property(nonatomic) BOOL keyboardglow_spaceTouchActive;
+@property(nonatomic, weak) UIWindow *keyboardglow_spaceTouchWindow;
+@property(nonatomic) NSUInteger keyboardglow_spaceTouchGeneration;
 @end
 @implementation KeyboardGlowLayoutState
 @end
@@ -254,6 +257,45 @@ static BOOL keyboardglow_stateSafeNow(KeyboardGlowLayoutState *state) {
         (CACurrentMediaTime()-state.keyboardglow_lastSafeSpaceTime)<=3.0;
 }
 
+static BOOL keyboardglow_isSpaceKeyModel(id key) {
+    if (!key || !keyboardglow_treeClass || ![key isKindOfClass:keyboardglow_treeClass]) return NO;
+    id name=keyboardglow_object(key,@selector(name));
+    return [name isKindOfClass:NSString.class] && [name isEqualToString:@"Space-Key"];
+}
+
+static BOOL keyboardglow_spaceTouchActive(UIView *layout,id key) {
+    if (!keyboardglow_enabled || !keyboardglow_spaceTitle.length || !layout || !layout.window ||
+        !keyboardglow_isSpaceKeyModel(key)) return NO;
+    KeyboardGlowLayoutState *state=keyboardglow_state(layout);
+    return state.keyboardglow_spaceTouchActive && state.keyboardglow_spaceTouchWindow==layout.window &&
+        state.keyboardglow_spaceTouchGeneration==state.keyboardglow_presentationGeneration;
+}
+
+static BOOL keyboardglow_beginSpaceTouch(UIView *layout,id key) {
+    if (!keyboardglow_stateSafeNow(keyboardglow_state(layout)) || !keyboardglow_spaceTitle.length ||
+        !layout.window || !keyboardglow_isSpaceKeyModel(key)) return NO;
+    KeyboardGlowLayoutState *state=keyboardglow_state(layout);
+    state.keyboardglow_spaceTouchActive=YES;
+    state.keyboardglow_spaceTouchWindow=layout.window;
+    state.keyboardglow_spaceTouchGeneration=state.keyboardglow_presentationGeneration;
+    for (UIView *view in keyboardglow_keyViews.allObjects) {
+        if (view.window!=layout.window || ![view isDescendantOfView:layout] || view.hidden || view.alpha<=0.01 ||
+            !keyboardglow_isSpaceKeyModel(keyboardglow_object(view,@selector(key)))) continue;
+        keyboardglow_preserveSpaceLabelForRedraw(view);
+    }
+    keyboardglow_diag("space-touch-latch","custom space title retained before original touch callback");
+    return YES;
+}
+
+static void keyboardglow_endSpaceTouch(UIView *layout) {
+    KeyboardGlowLayoutState *state=keyboardglow_state(layout);
+    if (!state || !state.keyboardglow_spaceTouchActive) return;
+    state.keyboardglow_spaceTouchActive=NO;
+    state.keyboardglow_spaceTouchWindow=nil;
+    state.keyboardglow_spaceTouchGeneration=0;
+    keyboardglow_diag("space-touch-release","custom space title latch cleared after original release callback");
+}
+
 static UIView *keyboardglow_layoutOf(UIView *view) {
     for (UIView *v = view.superview; v; v = v.superview) {
         if ([v isKindOfClass:keyboardglow_layoutClass]) return v;
@@ -414,8 +456,9 @@ static void keyboardglow_styleCap(UIView *view) {
         keyboardglow_keyHasName(key, @[@"Space-Key"]);
     BOOL transientSpaceLayout=NO;
     if (!keyboardglow_stateSafeNow(state)) {
+        BOOL touchLatched=namedSpace && keyboardglow_spaceTouchActive(layout,key);
         BOOL sameSafeContext=namedSpace && keyboardglow_recentSafeSpaceContext(view,layout);
-        if (!sameSafeContext) {
+        if (!touchLatched && !sameSafeContext) {
             BOOL transientDetach=layout==nil || (state && state.keyboardglow_transientSafe);
             if (namedSpace && transientDetach && keyboardglow_preserveDetachedTransientSpace(view,key,layout)) {
                 keyboardglow_diagSpaceView(view,"retain-space-during-transient-detach");
@@ -424,6 +467,21 @@ static void keyboardglow_styleCap(UIView *view) {
             keyboardglow_diagOnce(&keyboardglow_diagNoSafeLayout,"keyboard-skip","input-traits-not-eligible");
             keyboardglow_restoreKey(view);
             if (namedSpace) keyboardglow_diagSpaceView(view,"skip-unsafe-traits");
+            return;
+        }
+        if (touchLatched) {
+            const char *reason="active-touch-layers-unavailable";
+            KeyboardGlowLayers *fresh=keyboardglow_pressedLayers(view,&reason);
+            if (fresh) {
+                objc_setAssociatedObject(view,&keyboardglow_layersKey,fresh,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                [keyboardglow_keyViews addObject:view];
+                UIColor *effectiveColor=objc_getAssociatedObject(view,&keyboardglow_effectiveColorKey);
+                keyboardglow_applyKeyAppearance(view,fresh,keyboardglow_spaceTitle,effectiveColor);
+                keyboardglow_diagSpaceView(view,"rebind-custom-title-during-active-touch");
+            } else {
+                keyboardglow_preserveSpaceLabelForRedraw(view);
+                keyboardglow_diagSpaceView(view,"retain-space-during-active-touch");
+            }
             return;
         }
         if (keyboardglow_preserveSpaceLabelForRedraw(view)) {
@@ -528,12 +586,17 @@ static void keyboardglow_refreshLayout(UIView *layout, BOOL remove) {
 
 static void keyboardglow_refreshConfiguration(void) {
     KeyboardGlowConfig *config = [KeyboardGlowConfig keyboardglow_shared];
+    BOOL previousEnabled=keyboardglow_enabled;
+    NSString *previousSpaceTitle=[keyboardglow_spaceTitle copy];
     keyboardglow_enabled = [config keyboardglow_isEnabled];
     id glow = [config keyboardglow_valueForKey:@"glowEnabled" defaultValue:@YES];
     keyboardglow_glowEnabled = [glow isKindOfClass:NSNumber.class] && [glow boolValue];
     id randomKeys = [config keyboardglow_valueForKey:@"randomRestKeysEnabled" defaultValue:@NO];
     keyboardglow_randomKeysEnabled = [randomKeys isKindOfClass:NSNumber.class] && [randomKeys boolValue];
     keyboardglow_spaceTitle = keyboardglow_validTitle([config keyboardglow_valueForKey:@"spaceTitle" defaultValue:nil]);
+    if (previousEnabled!=keyboardglow_enabled || !((!previousSpaceTitle && !keyboardglow_spaceTitle) ||
+        [previousSpaceTitle isEqualToString:keyboardglow_spaceTitle]))
+        for (UIView *layout in keyboardglow_layouts.allObjects) keyboardglow_endSpaceTouch(layout);
     keyboardglow_nativeConfigure(keyboardglow_enabled, keyboardglow_spaceTitle);
     id colorValue = [config keyboardglow_valueForKey:@"returnColor" defaultValue:nil];
     if (![config keyboardglow_hasValueForKey:@"returnColor"]) {
@@ -579,6 +642,7 @@ static void keyboardglow_refreshConfiguration(void) {
         BOOL knownSafe=keyboardglow_knownOrdinaryTraits(traits);
         BOOL transientSafe=!knownSafe && keyboardglow_transientOrdinaryTraits(traits,layout,state);
         if (!transientSafe) {
+            keyboardglow_endSpaceTouch(layout);
             state.keyboardglow_presentationGeneration++;
             keyboardglow_clearRecentSafeSpaceContexts(layout);
         }
@@ -628,6 +692,7 @@ static void keyboardglow_refreshConfiguration(void) {
     if (!NSThread.isMainThread) return;
     UIView *layout = (UIView *)self;
     if (!layout.window) {
+        keyboardglow_endSpaceTouch(layout);
         KeyboardGlowLayoutState *state=keyboardglow_state(layout);
         state.keyboardglow_presentationGeneration++;
         state.keyboardglow_safe=NO; state.keyboardglow_transientSafe=NO;
@@ -775,6 +840,11 @@ static void keyboardglow_schedulePressedTintRetry(UIView *layout, KeyboardGlowWe
 - (void)touchDownWithKey:(id)key withTouchInfo:(id)touch atPoint:(CGPoint)point executionContext:(id)ctx {
     if (NSThread.isMainThread && keyboardglow_enabled && [key isKindOfClass:keyboardglow_treeClass]) {
         UIView *nativeLayout=(UIView *)self;
+        KeyboardGlowLayoutState *nativeState=keyboardglow_state(nativeLayout);
+        if (nativeState.keyboardglow_spaceTouchActive &&
+            (!keyboardglow_isSpaceKeyModel(key) || !keyboardglow_spaceTouchActive(nativeLayout,key)))
+            keyboardglow_endSpaceTouch(nativeLayout);
+        if (keyboardglow_isSpaceKeyModel(key)) keyboardglow_beginSpaceTouch(nativeLayout,key);
         keyboardglow_nativeBindKey(nil,key,keyboardglow_object(nativeLayout,@selector(keyplane)),nativeLayout);
     }
     %orig;
@@ -862,11 +932,13 @@ static void keyboardglow_schedulePressedTintRetry(UIView *layout, KeyboardGlowWe
 - (void)touchUp:(id)touch executionContext:(id)ctx {
     keyboardglow_finishTouch((UIView *)self, YES);
     %orig;
+    keyboardglow_endSpaceTouch((UIView *)self);
 }
 
 - (void)touchCancelled:(id)touch executionContext:(id)ctx {
     keyboardglow_finishTouch((UIView *)self, NO);
     %orig;
+    keyboardglow_endSpaceTouch((UIView *)self);
 }
 %end
 %end
@@ -885,8 +957,19 @@ static BOOL keyboardglow_supportedHost(void) {
 
 static id keyboardglow_runtimeObserver, keyboardglow_activeObserver, keyboardglow_preferencesObserver;
 
+static void keyboardglow_nativeSpaceDiagnostic(UIView *view,const char *stage) {
+    keyboardglow_diagSpaceView(view,stage);
+}
+
 static BOOL keyboardglow_nativeLayoutSafeNow(UIView *layout) {
-    return keyboardglow_enabled && keyboardglow_stateSafeNow(keyboardglow_state(layout));
+    if (!keyboardglow_enabled || !layout || !layout.window) return NO;
+    KeyboardGlowLayoutState *state=keyboardglow_state(layout);
+    if (keyboardglow_stateSafeNow(state)) return YES;
+    // A press latch is issued only from a previously verified ordinary layout,
+    // before UIKit processes Space touch-down; it authorizes that Space redraw only.
+    return state.keyboardglow_spaceTouchActive && state.keyboardglow_spaceTouchWindow==layout.window &&
+        state.keyboardglow_spaceTouchGeneration==state.keyboardglow_presentationGeneration &&
+        keyboardglow_spaceTitle.length>0;
 }
 
 static void keyboardglow_tryInstallKeyboardHooks(void) {
@@ -904,7 +987,7 @@ static void keyboardglow_tryInstallKeyboardHooks(void) {
     }
     // Install only after keyboard classes exist; Native factory IMPs are hooked lazily
     // from the concrete factory instance seen by a key view, never by global class scan.
-    keyboardglow_installNativeRendering(keyboardglow_nativeLayoutSafeNow);
+    keyboardglow_installNativeRendering(keyboardglow_nativeLayoutSafeNow,keyboardglow_nativeSpaceDiagnostic);
     const char *show[] = {"@", "@", "@", "@", "@", @encode(BOOL)};
     const char *ret[] = {@encode(BOOL), "@", "i"};
     const char *one[] = {"@"};

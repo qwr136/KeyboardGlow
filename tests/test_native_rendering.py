@@ -22,6 +22,12 @@ class NativeRenderingTests(unittest.TestCase):
         prepare=text[text.index('static KeyboardGlowNativeTicket *keyboardglow_nativePrepare'):text.index('BOOL keyboardglow_installNativeRendering')]
         self.assertLess(prepare.index('keyboardglow_nativeInstallFactoryHooks(factory)'),
                         prepare.index('keyboardglow_nativeFactoryControlled(factory'))
+        for reason in ('native-space-layout-or-safety-rejected','native-space-factory-hook-rejected',
+                       'native-space-factory-abi-or-hook-rejected','native-space-display-contents-not-plain',
+                       'native-space-traits-copy-rejected','native-space-ticket-ready',
+                       'native-space-ticket-rendered','native-space-ticket-not-consumed'):
+            self.assertIn(reason,text)
+        self.assertIn('KeyboardGlowNativeDiagnostic diagnostic',text)
     def test_plain_contents_never_mutates_original(self):
         text = (ROOT/'Sources/KeyboardGlowEffects.m').read_text()
         plain = text[text.index('id keyboardglow_copyPlainDisplayContents'):]

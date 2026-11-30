@@ -47,6 +47,7 @@ static char keyboardglow_nativeContextKey, keyboardglow_nativeGenerationKey;
 static char keyboardglow_nativeDisplayHookKey, keyboardglow_nativeTraitsHookKey;
 static NSHashTable<UIView *> *keyboardglow_nativeLayouts;
 static KeyboardGlowNativeSafetyCheck keyboardglow_nativeSafeNow;
+static KeyboardGlowNativeDiagnostic keyboardglow_nativeDiagnostic;
 static BOOL keyboardglow_nativeEnabled, keyboardglow_nativeDisplayReady, keyboardglow_nativeHashReady;
 static NSString *keyboardglow_nativeTitle;
 static NSHashTable<UIView *> *keyboardglow_nativeViews;
@@ -61,6 +62,10 @@ static id keyboardglow_nativeObject(id obj, NSString *name) {
 static BOOL keyboardglow_nativeSpace(id key) {
     id name=keyboardglow_nativeObject(key,@"name");
     return [name isKindOfClass:NSString.class] && [name isEqualToString:@"Space-Key"];
+}
+static void keyboardglow_nativeReport(UIView *view,const char *stage) {
+    if (keyboardglow_nativeDiagnostic && keyboardglow_nativeEnabled && keyboardglow_nativeTitle.length)
+        keyboardglow_nativeDiagnostic(view,stage);
 }
 static BOOL keyboardglow_nativeLayoutValid(UIView *layout) {
     return NSThread.isMainThread && keyboardglow_nativeEnabled && layout.window && !layout.hidden &&
@@ -285,37 +290,41 @@ static KeyboardGlowNativeTicket *keyboardglow_nativePrepare(UIView *view) {
     UIView *layout=nil;
     for (UIView *candidate in keyboardglow_nativeLayouts.allObjects)
         if ([view isDescendantOfView:candidate] && keyboardglow_nativeLayoutValid(candidate) &&
-            keyboardglow_nativeObject(candidate,@"keyplane")==plane) { if (layout) return nil; layout=candidate; }
-    if (!layout) return nil;
+            keyboardglow_nativeObject(candidate,@"keyplane")==plane) { if (layout) { keyboardglow_nativeReport(view,"native-space-ambiguous-layout"); return nil; } layout=candidate; }
+    if (!layout) { keyboardglow_nativeReport(view,"native-space-layout-or-safety-rejected"); return nil; }
     keyboardglow_nativeBindKey(view,key,plane,layout);
     id factory=keyboardglow_nativeObject(view,@"factory");
-    if (!keyboardglow_nativeInstallFactoryHooks(factory)) return nil;
+    if (!keyboardglow_nativeInstallFactoryHooks(factory)) { keyboardglow_nativeReport(view,"native-space-factory-hook-rejected"); return nil; }
     const char *one[]={"@"},*two[]={"@","@"};
     if (!keyboardglow_nativeFactoryControlled(factory,@selector(displayContentsForKey:),&keyboardglow_nativeDisplayHookKey) ||
         !keyboardglow_nativeFactoryControlled(factory,@selector(traitsForKey:onKeyplane:),&keyboardglow_nativeTraitsHookKey) ||
         !keyboardglow_signature(class_getInstanceMethod(object_getClass(factory),@selector(displayContentsForKey:)),"@",one,1) ||
-        !keyboardglow_signature(class_getInstanceMethod(object_getClass(factory),@selector(traitsForKey:onKeyplane:)),"@",two,2)) return nil;
+        !keyboardglow_signature(class_getInstanceMethod(object_getClass(factory),@selector(traitsForKey:onKeyplane:)),"@",two,2)) {
+        keyboardglow_nativeReport(view,"native-space-factory-abi-or-hook-rejected"); return nil;
+    }
     id native=((id(*)(id,SEL,id))objc_msgSend)(factory,@selector(displayContentsForKey:),key);
     NSString *title=[keyboardglow_nativeTitle copy];
     id display=keyboardglow_copyPlainDisplayContents(native,objc_getClass("UIKBKeyDisplayContents"),title);
-    if (!display) return nil; // In particular, do not override native state-16 blank contents.
+    if (!display) { keyboardglow_nativeReport(view,"native-space-display-contents-not-plain"); return nil; }
     NSString *suffix=[NSString stringWithFormat:@"|com.minis.keyboardglow.space:%lu:%lu:%@",
         (unsigned long)keyboardglow_nativeEpoch,(unsigned long)title.length,title];
     id traits=((id(*)(id,SEL,id,id))objc_msgSend)(factory,@selector(traitsForKey:onKeyplane:),key,plane);
     id isolated=keyboardglow_nativeTraitsCopy(traits,suffix);
-    if (!isolated) return nil;
+    if (!isolated) { keyboardglow_nativeReport(view,"native-space-traits-copy-rejected"); return nil; }
     KeyboardGlowNativeTicket *ticket=[KeyboardGlowNativeTicket new];
     ticket.keyboardglow_key=key; ticket.keyboardglow_plane=plane; ticket.keyboardglow_factory=factory;
     ticket.keyboardglow_view=view; ticket.keyboardglow_display=display; ticket.keyboardglow_traits=isolated;
     ticket.keyboardglow_title=title; ticket.keyboardglow_suffix=suffix; ticket.keyboardglow_epoch=keyboardglow_nativeEpoch;
     if (!keyboardglow_nativeViews) keyboardglow_nativeViews=[NSHashTable weakObjectsHashTable];
     [keyboardglow_nativeViews addObject:view];
+    keyboardglow_nativeReport(view,"native-space-ticket-ready");
     return ticket;
 }
 
-BOOL keyboardglow_installNativeRendering(KeyboardGlowNativeSafetyCheck safeNow) {
+BOOL keyboardglow_installNativeRendering(KeyboardGlowNativeSafetyCheck safeNow,KeyboardGlowNativeDiagnostic diagnostic) {
     if (!NSThread.isMainThread) return NO;
     keyboardglow_nativeSafeNow=safeNow;
+    keyboardglow_nativeDiagnostic=diagnostic;
     Class keyClass=objc_getClass("UIKBKeyView");
     const char *viewArg[]={"@"};
     SEL outer=@selector(cacheKeysForRenderFlags:),draw=@selector(drawContentsOfRenderers:),show=@selector(displayLayer:);
@@ -373,6 +382,9 @@ BOOL keyboardglow_installNativeRendering(KeyboardGlowNativeSafetyCheck safeNow) 
                     KeyboardGlowNativeContext *ctx=objc_getAssociatedObject(ticket.keyboardglow_key,&keyboardglow_nativeContextKey);
                     ctx.keyboardglow_appliedTitle=ticket.keyboardglow_title;
                     keyboardglow_restoreKey(view);
+                    keyboardglow_nativeReport(view,"native-space-ticket-rendered");
+                } else if (ticket && NSThread.isMainThread && !ticket.keyboardglow_revoked) {
+                    keyboardglow_nativeReport(view,"native-space-ticket-not-consumed");
                 }
                 keyboardglow_nativeFinishTicket(ticket);
                 if (previous) thread[keyboardglow_scopeName]=previous; else [thread removeObjectForKey:keyboardglow_scopeName];

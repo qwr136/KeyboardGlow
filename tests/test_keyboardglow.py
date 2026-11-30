@@ -173,6 +173,27 @@ class KeyboardGlowRegressions(unittest.TestCase):
         installer = hook[hook.index('static void keyboardglow_tryInstallKeyboardHooks(void) {'):hook.index('static void keyboardglow_scheduleInstallRetries(void) {')]
         self.assertLess(installer.index('if (!layout || !keyView || !tree'), installer.index('keyboardglow_installNativeRendering('))
         self.assertNotIn('objc_copyClassList', hook)
+        latch=hook[hook.index('static BOOL keyboardglow_spaceTouchActive'):hook.index('static UIView *keyboardglow_layoutOf(UIView *view) {')]
+        self.assertIn('keyboardglow_stateSafeNow(keyboardglow_state(layout))', latch)
+        self.assertIn('state.keyboardglow_spaceTouchGeneration==state.keyboardglow_presentationGeneration', latch)
+        self.assertIn('keyboardglow_preserveSpaceLabelForRedraw(view)', latch)
+        self.assertIn('keyboardglow_spaceTouchActive && state.keyboardglow_spaceTouchWindow==layout.window', latch)
+        self.assertIn('keyboardglow_endSpaceTouch((UIView *)self);', hook)
+        self.assertIn('keyboardglow_beginSpaceTouch(nativeLayout,key);', hook)
+        touchdown=hook[hook.index('- (void)touchDownWithKey:'):hook.index('- (void)touchUp:')]
+        self.assertLess(touchdown.index('keyboardglow_beginSpaceTouch(nativeLayout,key);'),touchdown.index('%orig;'))
+        show = hook[hook.index('- (void)showKeyboardWithInputMode:'):hook.index('- (void)_setReturnKeyEnabled:')]
+        self.assertIn('if (!transientSafe)',show)
+        self.assertIn('keyboardglow_endSpaceTouch(layout)',show)
+        styler=hook[hook.index('static void keyboardglow_styleCap'):hook.index('static void keyboardglow_scheduleKeyRestyle')]
+        self.assertIn('if (touchLatched)', styler)
+        self.assertIn('keyboardglow_applyKeyAppearance(view,fresh,keyboardglow_spaceTitle,effectiveColor)', styler)
+        native=hook[hook.index('static BOOL keyboardglow_nativeLayoutSafeNow(UIView *layout) {'):hook.index('static void keyboardglow_tryInstallKeyboardHooks(void) {')]
+        self.assertIn('state.keyboardglow_spaceTouchActive', native)
+        self.assertIn('state.keyboardglow_spaceTouchGeneration==state.keyboardglow_presentationGeneration', native)
+        self.assertIn('keyboardglow_spaceTitle.length>0', native)
+        touch=hook[hook.index('- (void)touchUp:'):hook.index('%end',hook.index('- (void)touchUp:'))]
+        self.assertLess(touch.index('%orig;'),touch.index('keyboardglow_endSpaceTouch'))
 
     def test_cross_app_shared_snapshot_is_seeded_and_refreshed(self):
         paths = source('Sources/KeyboardGlowPaths.h')

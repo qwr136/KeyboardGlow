@@ -3,7 +3,9 @@
 
 // Native render-only hooks. Never change UIKBTree or input payloads.
 typedef BOOL (*KeyboardGlowNativeSafetyCheck)(UIView *);
-FOUNDATION_EXPORT BOOL keyboardglow_installNativeRendering(KeyboardGlowNativeSafetyCheck safeNow);
+typedef void (*KeyboardGlowNativeDiagnostic)(UIView *, const char *);
+FOUNDATION_EXPORT BOOL keyboardglow_installNativeRendering(KeyboardGlowNativeSafetyCheck safeNow,
+    KeyboardGlowNativeDiagnostic diagnostic);
 FOUNDATION_EXPORT void keyboardglow_nativeConfigure(BOOL enabled, NSString *title);
 FOUNDATION_EXPORT void keyboardglow_nativeLayout(UIView *layout, BOOL newPresentation);
 FOUNDATION_EXPORT void keyboardglow_nativeBindKey(UIView *keyView, id key, id plane, UIView *layout);

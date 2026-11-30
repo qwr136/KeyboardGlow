@@ -136,6 +136,7 @@ static BOOL keyboardglow_nativeFixtureSafe=YES;
 static BOOL keyboardglow_nativeFixtureSafety(UIView *candidate) {
     (void)candidate; return keyboardglow_nativeFixtureSafe;
 }
+static void keyboardglow_nativeFixtureDiagnostic(UIView *view,const char *stage) { (void)view; (void)stage; }
 static KeyboardGlowNativeFixtureGraph *keyboardglow_nativeFixtureGraph(void) {
     KeyboardGlowNativeFixtureGraph *g=[KeyboardGlowNativeFixtureGraph new];
     id plane=[NSObject new];
@@ -167,7 +168,7 @@ static BOOL keyboardglow_nativeAllValuesHaveSuffix(NSDictionary *dict, NSString 
 
 static void keyboardglow_runNativeTests(void) {
     keyboardglow_uikitCase(@"native-install-prefixed-runtime-only", ^{
-        keyboardglow_uikitCheck(keyboardglow_installNativeRendering(keyboardglow_nativeFixtureSafety),@"install exact owned fixture signatures");
+        keyboardglow_uikitCheck(keyboardglow_installNativeRendering(keyboardglow_nativeFixtureSafety,keyboardglow_nativeFixtureDiagnostic),@"install exact owned fixture signatures");
     });
     keyboardglow_uikitCase(@"native-double-cache-immutable-originals", ^{
         keyboardglow_nativeFixtureSafe=YES; keyboardglow_nativeConfigure(YES,@"A");
