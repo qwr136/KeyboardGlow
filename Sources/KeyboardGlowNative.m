@@ -105,7 +105,10 @@ void keyboardglow_nativeLayout(UIView *layout, BOOL newPresentation) {
         NSUInteger n=[objc_getAssociatedObject(layout,&keyboardglow_nativeGenerationKey) unsignedIntegerValue]+1;
         objc_setAssociatedObject(layout,&keyboardglow_nativeGenerationKey,@(n),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         for (UIView *view in keyboardglow_nativeViews.allObjects) {
-            if (![view isDescendantOfView:layout]) continue;
+            id key=keyboardglow_nativeObject(view,@"key");
+            KeyboardGlowNativeContext *ctx=objc_getAssociatedObject(key,&keyboardglow_nativeContextKey);
+            if (![view isDescendantOfView:layout] && ctx.keyboardglow_layout!=layout) continue;
+            ctx.keyboardglow_appliedTitle=nil;
             KeyboardGlowNativeTicket *ticket=objc_getAssociatedObject(view,&keyboardglow_nativePendingKey);
             ticket.keyboardglow_revoked=YES;
             objc_setAssociatedObject(view,&keyboardglow_nativePendingKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -125,6 +128,61 @@ static UIView *keyboardglow_nativePlaneView(UIView *layout, id factory, id plane
         [queue addObjectsFromArray:v.subviews];
     }
     return nil;
+}
+// Active keycaps may be hosted by UIWindow/rootView instead of the keyboard layout.
+// UIKBKeyplaneView owns their authoritative activeKeyViews collection.
+static UIView *keyboardglow_nativeActiveView(UIView *layout,id key,UIView *expected) {
+    Class planeClass=objc_getClass("UIKBKeyplaneView"),keyClass=objc_getClass("UIKBKeyView");
+    id plane=keyboardglow_nativeObject(layout,@"keyplane");
+    if (!planeClass || !keyClass || !key || !plane || !keyboardglow_nativeLayoutValid(layout)) return nil;
+    NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithObject:layout];
+    UIView *found=nil;
+    for (NSUInteger i=0;i<queue.count;i++) {
+        if (i>=128) return nil;
+        UIView *source=queue[i];
+        if ([source isKindOfClass:planeClass] && source.window==layout.window && !source.hidden && source.alpha>0.01 &&
+            keyboardglow_nativeObject(source,@"keyplane")==plane) {
+            id active=keyboardglow_nativeObject(source,@"activeKeyViews");
+            if (active && (![active isKindOfClass:NSArray.class] || [active count]>64)) return nil;
+            for (id item in active) {
+                if (![item isKindOfClass:keyClass] || (expected && item!=expected)) continue;
+                UIView *view=item;
+                if (view.window!=layout.window || view.hidden || view.alpha<=0.01 ||
+                    keyboardglow_nativeObject(view,@"key")!=key || keyboardglow_nativeObject(view,@"keyplane")!=plane) continue;
+                if (found) return nil; // Duplicate registry entries are ambiguous, too.
+                found=view;
+            }
+        }
+        // The registry is authoritative; do not walk every keycap/glyph subtree.
+        if ([source isKindOfClass:planeClass]) continue;
+        if (queue.count+source.subviews.count>128) return nil;
+        [queue addObjectsFromArray:source.subviews];
+    }
+    return found;
+}
+UIView *keyboardglow_nativeLayoutForKeyView(UIView *view) {
+    if (!NSThread.isMainThread || !view.window || view.hidden || view.alpha<=0.01 ||
+        ![view isKindOfClass:objc_getClass("UIKBKeyView")]) return nil;
+    id key=keyboardglow_nativeObject(view,@"key"),plane=keyboardglow_nativeObject(view,@"keyplane");
+    if (!key || !plane) return nil;
+    UIView *match=nil;
+    for (UIView *layout in keyboardglow_nativeLayouts.allObjects) {
+        if (layout.window!=view.window || !keyboardglow_nativeLayoutValid(layout) ||
+            keyboardglow_nativeObject(layout,@"keyplane")!=plane) continue;
+        if (![view isDescendantOfView:layout] && keyboardglow_nativeActiveView(layout,key,view)!=view) continue;
+        if (match && match!=layout) return nil;
+        match=layout;
+    }
+    return match;
+}
+UIView *keyboardglow_nativeKeyViewForTouch(UIView *layout,id key,CGPoint point) {
+    if (!NSThread.isMainThread || !isfinite(point.x) || !isfinite(point.y) ||
+        !CGRectContainsPoint(layout.bounds,point)) return nil;
+    UIView *view=keyboardglow_nativeActiveView(layout,key,nil);
+    if (!view || keyboardglow_nativeLayoutForKeyView(view)!=layout) return nil;
+    CGPoint local=[view convertPoint:point fromView:layout];
+    if (!isfinite(local.x) || !isfinite(local.y) || !CGRectContainsPoint(view.bounds,local)) return nil;
+    return view;
 }
 void keyboardglow_nativeBindKey(UIView *keyView, id key, id plane, UIView *layout) {
     if (!key || !plane || !keyboardglow_nativeLayoutValid(layout) ||
@@ -287,10 +345,7 @@ static KeyboardGlowNativeTicket *keyboardglow_nativePrepare(UIView *view) {
     if (!NSThread.isMainThread || !keyboardglow_nativeHashReady || !keyboardglow_nativeTitle.length) return nil;
     id key=keyboardglow_nativeObject(view,@"key"),plane=keyboardglow_nativeObject(view,@"keyplane");
     if (!keyboardglow_nativeSpace(key)) return nil;
-    UIView *layout=nil;
-    for (UIView *candidate in keyboardglow_nativeLayouts.allObjects)
-        if ([view isDescendantOfView:candidate] && keyboardglow_nativeLayoutValid(candidate) &&
-            keyboardglow_nativeObject(candidate,@"keyplane")==plane) { if (layout) { keyboardglow_nativeReport(view,"native-space-ambiguous-layout"); return nil; } layout=candidate; }
+    UIView *layout=keyboardglow_nativeLayoutForKeyView(view);
     if (!layout) { keyboardglow_nativeReport(view,"native-space-layout-or-safety-rejected"); return nil; }
     keyboardglow_nativeBindKey(view,key,plane,layout);
     id factory=keyboardglow_nativeObject(view,@"factory");

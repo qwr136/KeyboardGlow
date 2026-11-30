@@ -28,6 +28,24 @@ class NativeRenderingTests(unittest.TestCase):
                        'native-space-ticket-rendered','native-space-ticket-not-consumed'):
             self.assertIn(reason,text)
         self.assertIn('KeyboardGlowNativeDiagnostic diagnostic',text)
+    def test_active_key_ownership_is_checked_at_each_consumer(self):
+        native=(ROOT/'Sources/KeyboardGlowNative.m').read_text()
+        hook=(ROOT/'Hooks/KeyboardGlowMain.xm').read_text()
+        effects=(ROOT/'Sources/KeyboardGlowEffects.m').read_text()
+        owner=native[native.index('static UIView *keyboardglow_nativeActiveView'):native.index('void keyboardglow_nativeBindKey')]
+        for token in ('@"activeKeyViews"','@"UIKBKeyplaneView"' if '@"UIKBKeyplaneView"' in owner else '"UIKBKeyplaneView"',
+                      'source.window==layout.window','keyboardglow_nativeObject(view,@"key")!=key',
+                      'keyboardglow_nativeObject(view,@"keyplane")!=plane','[active count]>64',
+                      'queue.count+source.subviews.count>128','match && match!=layout',
+                      'convertPoint:point fromView:layout'):
+            self.assertIn(token,owner)
+        self.assertIn('return keyboardglow_nativeLayoutForKeyView(view);',hook)
+        self.assertIn('UIView *cap=keyboardglow_nativeKeyViewForTouch(layout,key,point);',hook)
+        self.assertIn('keyboardglow_nativeLayoutForKeyView(keyView)!=layout',effects)
+        self.assertIn('owner.keyboardglow_view==layout',hook)
+        self.assertIn('box.keyboardglow_touchEnded',hook)
+        self.assertIn('keyboardglow_refreshPressedCap((UIView *)self);',hook)
+
     def test_plain_contents_never_mutates_original(self):
         text = (ROOT/'Sources/KeyboardGlowEffects.m').read_text()
         plain = text[text.index('id keyboardglow_copyPlainDisplayContents'):]
