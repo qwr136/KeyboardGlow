@@ -44,7 +44,7 @@ static NSString * const keyboardglow_scopeName=@"com.minis.keyboardglow.native-r
 static _Thread_local NSUInteger keyboardglow_displayDepth, keyboardglow_traitsDepth;
 
 static char keyboardglow_nativeContextKey, keyboardglow_nativeGenerationKey;
-static char keyboardglow_nativeDisplayHookKey, keyboardglow_nativeTraitsHookKey, keyboardglow_nativeHashHookKey;
+static char keyboardglow_nativeDisplayHookKey, keyboardglow_nativeTraitsHookKey;
 static NSHashTable<UIView *> *keyboardglow_nativeLayouts;
 static KeyboardGlowNativeSafetyCheck keyboardglow_nativeSafeNow;
 static BOOL keyboardglow_nativeEnabled, keyboardglow_nativeDisplayReady, keyboardglow_nativeHashReady;
