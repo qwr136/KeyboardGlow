@@ -139,9 +139,11 @@ static void keyboardglow_uikitEdges(UIView *view, CGRect r) {
 }
 #include "PlainDisplayFixtures.inc"
 #include "KeyboardGlowNativeTests.inc"
+#include "KeyboardGlowRecoveryTests.inc"
 static void keyboardglow_uikitSynchronousCases(void) {
     keyboardglow_uikitPlainDisplayCases();
     keyboardglow_runNativeTests();
+    keyboardglow_uikitRecoveryCases();
     keyboardglow_uikitCase(@"production-style-color", ^{
         keyboardglow_uikitCheck([keyboardglow_validTitle(@"  fixture  ") isEqual:@"fixture"],@"production title parser");
         keyboardglow_uikitCheck(keyboardglow_colorFromHex(@"#FF0000") != nil,@"production color parser");
@@ -372,7 +374,7 @@ static void keyboardglow_uikitFade(BOOL frameMode, dispatch_block_t done) {
         });
         keyboardglow_uikitSynchronousCases();
         keyboardglow_uikitLater(0.05, ^{ keyboardglow_uikitFade(NO, ^{ keyboardglow_uikitFade(YES, ^{
-            keyboardglow_uikitReplacementRace(NO, ^{ keyboardglow_uikitReplacementRace(YES, ^{ keyboardglow_uikitLater(0.1, ^{ keyboardglow_uikitFinish(); }); }); });
+            keyboardglow_uikitReplacementRace(NO, ^{ keyboardglow_uikitReplacementRace(YES, ^{ keyboardglow_uikitLater(0.1, ^{ keyboardglow_uikitRecoveryFade(^{ keyboardglow_uikitFinish(); }); }); }); });
         }); }); });
     });
     return;

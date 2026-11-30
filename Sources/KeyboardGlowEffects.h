@@ -12,6 +12,8 @@
 FOUNDATION_EXPORT void keyboardglow_applyKeyAppearance(UIView *key, KeyboardGlowLayers *layers,
                                                         NSString *title, UIColor *color);
 FOUNDATION_EXPORT void keyboardglow_restoreKey(UIView *key);
+FOUNDATION_EXPORT BOOL keyboardglow_applyKeyAppearanceWithReason(UIView *key, KeyboardGlowLayers *layers,
+    NSString *title, UIColor *color, const char **reason);
 FOUNDATION_EXPORT id keyboardglow_copyPlainDisplayContents(id original, Class contentsClass, NSString *title);
 FOUNDATION_EXPORT BOOL keyboardglow_showPressedGeometry(UIView *layout, CGRect frame,
     CGFloat radius, UIRectCorner corners, UIColor *color, const char **reason);
@@ -23,6 +25,9 @@ FOUNDATION_EXPORT BOOL keyboardglow_showPressedFrame(UIView *layout, CGRect keyF
 FOUNDATION_EXPORT void keyboardglow_fadePressedKey(UIView *keyView);
 FOUNDATION_EXPORT void keyboardglow_fadeLatestPressedKey(UIView *layout);
 FOUNDATION_EXPORT void keyboardglow_fadePressedFallback(UIView *layout);
+FOUNDATION_EXPORT BOOL keyboardglow_handoffPressedFade(UIView *layout, UIView *oldKey, UIView *newKey,
+    KeyboardGlowLayers *layers, UIColor *color, CFTimeInterval deadline, const char **reason);
+FOUNDATION_EXPORT unsigned keyboardglow_pressedEffectState(UIView *keyView, UIView *layout);
 FOUNDATION_EXPORT void keyboardglow_endGlow(UIView *layout, BOOL clearAll);
 // Bitmask only: 1=custom label exists, 2=attached, 4=label/key visible in window,
 // 8=current original glyph is in the key layer with contents, 16=glyph hidden. No text.

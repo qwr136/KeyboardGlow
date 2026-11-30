@@ -114,7 +114,7 @@ try:
         raise RuntimeError('Unsupported Simulator architecture: ' + arch)
     receipt.update(simulator_udid=udid, runtime=runtime, architecture=arch, sdk_path=sdk,
                    source_sha256={str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest() for p in
-                       [root/'Sources/KeyboardGlowEffects.m', root/'Sources/KeyboardGlowStyle.m', root/'Sources/KeyboardGlowNative.m', root/'tests/ui/KeyboardGlowUIKitTests.m', root/'tests/ui/PlainDisplayFixtures.inc', root/'tests/ui/KeyboardGlowNativeTests.inc']})
+                       [root/'Sources/KeyboardGlowEffects.m', root/'Sources/KeyboardGlowStyle.m', root/'Sources/KeyboardGlowNative.m', root/'tests/ui/KeyboardGlowUIKitTests.m', root/'tests/ui/PlainDisplayFixtures.inc', root/'tests/ui/KeyboardGlowNativeTests.inc', root/'tests/ui/KeyboardGlowRecoveryTests.inc']})
     with tempfile.TemporaryDirectory(prefix='KeyboardGlowUIKit-') as temporary:
         app = Path(temporary) / (name + '.app')
         app.mkdir()
