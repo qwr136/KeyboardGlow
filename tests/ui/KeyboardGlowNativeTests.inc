@@ -342,12 +342,13 @@ static void keyboardglow_runNativeSiblingTests(void) {
             CGPoint point=keyboardglow_nativeFixtureSibling(g); keyboardglow_nativeRender(g);
             keyboardglow_uikitCheck(keyboardglow_nativeTicketForView(g.view)!=nil,@"ticket exists before detaching");
             [g.view removeFromSuperview]; keyboardglow_nativeFixtureRejectSibling(g,point);
+            [other makeKeyAndVisible]; [other.rootViewController.view layoutIfNeeded];
             [other.rootViewController.view addSubview:g.view];
             keyboardglow_uikitCheck(g.view.window==other && other!=g.layout.window,@"real UIView changes UIWindow, not a mocked getter");
             keyboardglow_nativeFixtureRejectSibling(g,point);
             [layout addSubview:g.view]; [g.layout removeFromSuperview];
             keyboardglow_nativeFixtureRejectSibling(g,point);
-        } @finally { keyboardglow_nativeFixtureDisposeSibling(g); other.hidden=YES; }
+        } @finally { keyboardglow_nativeFixtureDisposeSibling(g); other.hidden=YES; [testWindow makeKeyAndVisible]; }
     });
     keyboardglow_uikitCase(@"native-sibling-two-layout-owners-rejected", ^{
         keyboardglow_nativeConfigure(YES,@"A"); KeyboardGlowNativeFixtureGraph *g=keyboardglow_nativeFixtureGraph();
