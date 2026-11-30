@@ -19,11 +19,13 @@
 @interface KeyboardGlowLayoutState : NSObject
 @property(nonatomic) BOOL keyboardglow_safe;
 @property(nonatomic) BOOL keyboardglow_transientSafe;
+@property(nonatomic) NSUInteger keyboardglow_presentationGeneration;
 @property(nonatomic) BOOL keyboardglow_returnEnabled;
 @property(nonatomic) int keyboardglow_returnType;
 @property(nonatomic, weak) UIView *keyboardglow_lastSafeSpaceView;
 @property(nonatomic, weak) UIWindow *keyboardglow_lastSafeSpaceWindow;
 @property(nonatomic) CFTimeInterval keyboardglow_lastSafeSpaceTime;
+@property(nonatomic) NSUInteger keyboardglow_lastSafeSpaceGeneration;
 @property(nonatomic) NSInteger keyboardglow_lastSafeKeyboardType;
 @property(nonatomic) BOOL keyboardglow_hasLastSafeKeyboardType;
 @end
@@ -38,6 +40,7 @@
 @property(nonatomic) BOOL keyboardglow_hasFrame;
 @property(nonatomic, weak) UIWindow *keyboardglow_window;
 @property(nonatomic) CFTimeInterval keyboardglow_safeTime;
+@property(nonatomic) NSUInteger keyboardglow_spacePresentationGeneration;
 @property(nonatomic) BOOL keyboardglow_touchEnded;
 @property(nonatomic) NSUInteger keyboardglow_retryCount;
 @end
@@ -228,12 +231,15 @@ static BOOL keyboardglow_knownOrdinaryTraits(id traits) {
 }
 
 static BOOL keyboardglow_transientOrdinaryTraits(id traits, UIView *layout, KeyboardGlowLayoutState *state) {
-    SEL secure=@selector(isSecureTextEntry);
-    if (!state || !layout.window || !state.keyboardglow_hasLastSafeKeyboardType ||
-        !state.keyboardglow_lastSafeSpaceWindow || layout.window!=state.keyboardglow_lastSafeSpaceWindow ||
+    SEL secure=@selector(isSecureTextEntry),kind=@selector(keyboardType);
+    if (!state || !layout.window || state.keyboardglow_lastSafeSpaceView!=layout ||
+        state.keyboardglow_lastSafeSpaceGeneration!=state.keyboardglow_presentationGeneration ||
+        !state.keyboardglow_hasLastSafeKeyboardType || !state.keyboardglow_lastSafeSpaceWindow ||
+        layout.window!=state.keyboardglow_lastSafeSpaceWindow ||
         (CACurrentMediaTime()-state.keyboardglow_lastSafeSpaceTime)>3.0 ||
-        !keyboardglow_matches(traits,secure,@encode(BOOL))) return NO;
-    return !((BOOL(*)(id,SEL))objc_msgSend)(traits,secure);
+        !keyboardglow_matches(traits,secure,@encode(BOOL)) || !keyboardglow_matches(traits,kind,@encode(NSInteger))) return NO;
+    if (((BOOL(*)(id,SEL))objc_msgSend)(traits,secure)) return NO;
+    return ((NSInteger(*)(id,SEL))objc_msgSend)(traits,kind)==state.keyboardglow_lastSafeKeyboardType;
 }
 
 static KeyboardGlowLayoutState *keyboardglow_state(UIView *view) {
@@ -244,6 +250,7 @@ static BOOL keyboardglow_stateSafeNow(KeyboardGlowLayoutState *state) {
     if (!state.keyboardglow_safe) return NO;
     if (!state.keyboardglow_transientSafe) return YES;
     return state.keyboardglow_lastSafeSpaceWindow &&
+        state.keyboardglow_lastSafeSpaceGeneration==state.keyboardglow_presentationGeneration &&
         (CACurrentMediaTime()-state.keyboardglow_lastSafeSpaceTime)<=3.0;
 }
 
@@ -327,27 +334,38 @@ static BOOL keyboardglow_recentSafeSpaceContext(UIView *view, UIView *layout) {
     KeyboardGlowLayoutState *layoutState=keyboardglow_state(layout);
     KeyboardGlowWeakViewBox *lastSafe=objc_getAssociatedObject(view,&keyboardglow_lastSafeLayoutKey);
     BOOL sameView=lastSafe.keyboardglow_view==layout && lastSafe.keyboardglow_window==view.window &&
-        lastSafe.keyboardglow_key==key && (CACurrentMediaTime()-lastSafe.keyboardglow_safeTime)<=3.0;
-    BOOL sameLayout=layoutState.keyboardglow_lastSafeSpaceView &&
+        lastSafe.keyboardglow_key==key && lastSafe.keyboardglow_spacePresentationGeneration==layoutState.keyboardglow_presentationGeneration &&
+        (CACurrentMediaTime()-lastSafe.keyboardglow_safeTime)<=3.0;
+    BOOL sameLayout=layoutState.keyboardglow_lastSafeSpaceView==layout &&
+        layoutState.keyboardglow_lastSafeSpaceGeneration==layoutState.keyboardglow_presentationGeneration &&
         layoutState.keyboardglow_lastSafeSpaceWindow==view.window &&
         (CACurrentMediaTime()-layoutState.keyboardglow_lastSafeSpaceTime)<=3.0;
     return view.window==layout.window && (sameView || sameLayout);
 }
 
-static BOOL keyboardglow_preserveDetachedTransientSpace(UIView *view,id key) {
+static BOOL keyboardglow_preserveDetachedTransientSpace(UIView *view,id key,UIView *currentLayout) {
     id name=keyboardglow_object(key,@selector(name));
     if (!NSThread.isMainThread || !view.window || !keyboardglow_spaceTitle.length || !key ||
         ![name isKindOfClass:NSString.class] || ![name isEqualToString:@"Space-Key"]) return NO;
     KeyboardGlowWeakViewBox *last=objc_getAssociatedObject(view,&keyboardglow_lastSafeLayoutKey);
-    if (!last || !last.keyboardglow_view || last.keyboardglow_window!=view.window ||
-        last.keyboardglow_key!=key || CACurrentMediaTime()-last.keyboardglow_safeTime>3.0) return NO;
+    UIView *lastLayout=last.keyboardglow_view;
+    KeyboardGlowLayoutState *lastState=keyboardglow_state(lastLayout);
+    if (!last || !lastLayout || !lastState || lastLayout.window!=view.window || last.keyboardglow_window!=view.window ||
+        last.keyboardglow_key!=key || last.keyboardglow_spacePresentationGeneration!=lastState.keyboardglow_presentationGeneration ||
+        (CACurrentMediaTime()-last.keyboardglow_safeTime)>3.0 || (currentLayout && currentLayout!=lastLayout)) return NO;
+    if (!currentLayout) {
+        for (UIView *candidate in keyboardglow_layouts.allObjects)
+            if (candidate!=lastLayout && candidate.window==view.window && !candidate.hidden && candidate.alpha>0.01) return NO;
+    }
     return keyboardglow_preserveSpaceLabelForRedraw(view);
 }
 
 static void keyboardglow_clearRecentSafeSpaceContexts(UIView *layout) {
+    UIWindow *window=layout.window;
+    BOOL clearAll=window==nil;
     for (UIView *view in keyboardglow_keyViews.allObjects) {
         KeyboardGlowWeakViewBox *last=objc_getAssociatedObject(view,&keyboardglow_lastSafeLayoutKey);
-        if (last.keyboardglow_view==layout)
+        if (clearAll || last.keyboardglow_view==layout || (window && last.keyboardglow_window==window))
             objc_setAssociatedObject(view,&keyboardglow_lastSafeLayoutKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
 }
@@ -399,7 +417,7 @@ static void keyboardglow_styleCap(UIView *view) {
         BOOL sameSafeContext=namedSpace && keyboardglow_recentSafeSpaceContext(view,layout);
         if (!sameSafeContext) {
             BOOL transientDetach=layout==nil || (state && state.keyboardglow_transientSafe);
-            if (namedSpace && transientDetach && keyboardglow_preserveDetachedTransientSpace(view,key)) {
+            if (namedSpace && transientDetach && keyboardglow_preserveDetachedTransientSpace(view,key,layout)) {
                 keyboardglow_diagSpaceView(view,"retain-space-during-transient-detach");
                 return;
             }
@@ -426,6 +444,7 @@ static void keyboardglow_styleCap(UIView *view) {
         safe.keyboardglow_view = layout;
         safe.keyboardglow_key = key;
         safe.keyboardglow_window = view.window;
+        safe.keyboardglow_spacePresentationGeneration = state.keyboardglow_presentationGeneration;
         safe.keyboardglow_safeTime = CACurrentMediaTime();
         objc_setAssociatedObject(view, &keyboardglow_lastSafeLayoutKey, safe, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     } else {
@@ -559,6 +578,10 @@ static void keyboardglow_refreshConfiguration(void) {
         [keyboardglow_layouts addObject:layout];
         BOOL knownSafe=keyboardglow_knownOrdinaryTraits(traits);
         BOOL transientSafe=!knownSafe && keyboardglow_transientOrdinaryTraits(traits,layout,state);
+        if (!transientSafe) {
+            state.keyboardglow_presentationGeneration++;
+            keyboardglow_clearRecentSafeSpaceContexts(layout);
+        }
         state.keyboardglow_safe=knownSafe || transientSafe;
         state.keyboardglow_transientSafe=transientSafe;
         state.keyboardglow_returnEnabled=NO;
@@ -566,6 +589,7 @@ static void keyboardglow_refreshConfiguration(void) {
             state.keyboardglow_lastSafeSpaceView=layout;
             state.keyboardglow_lastSafeSpaceWindow=layout.window;
             state.keyboardglow_lastSafeSpaceTime=CACurrentMediaTime();
+            state.keyboardglow_lastSafeSpaceGeneration=state.keyboardglow_presentationGeneration;
             SEL kind=@selector(keyboardType);
             state.keyboardglow_hasLastSafeKeyboardType=keyboardglow_matches(traits,kind,@encode(NSInteger));
             if (state.keyboardglow_hasLastSafeKeyboardType)
@@ -574,9 +598,9 @@ static void keyboardglow_refreshConfiguration(void) {
             state.keyboardglow_lastSafeSpaceView=nil;
             state.keyboardglow_lastSafeSpaceWindow=nil;
             state.keyboardglow_lastSafeSpaceTime=0;
+            state.keyboardglow_lastSafeSpaceGeneration=0;
             state.keyboardglow_hasLastSafeKeyboardType=NO;
             state.keyboardglow_transientSafe=NO;
-            keyboardglow_clearRecentSafeSpaceContexts(layout);
         }
         keyboardglow_refreshLayout(layout,!transientSafe);
     }
@@ -604,10 +628,16 @@ static void keyboardglow_refreshConfiguration(void) {
     if (!NSThread.isMainThread) return;
     UIView *layout = (UIView *)self;
     if (!layout.window) {
+        KeyboardGlowLayoutState *state=keyboardglow_state(layout);
+        state.keyboardglow_presentationGeneration++;
+        state.keyboardglow_safe=NO; state.keyboardglow_transientSafe=NO;
+        state.keyboardglow_lastSafeSpaceView=nil; state.keyboardglow_lastSafeSpaceWindow=nil;
+        state.keyboardglow_lastSafeSpaceTime=0; state.keyboardglow_lastSafeSpaceGeneration=0;
+        state.keyboardglow_hasLastSafeKeyboardType=NO;
+        keyboardglow_clearRecentSafeSpaceContexts(layout);
         keyboardglow_nativeLayout(layout,YES);
         keyboardglow_endGlow(layout, YES);
         keyboardglow_refreshLayout(layout, YES);
-        keyboardglow_state(layout).keyboardglow_safe = NO;
     }
 }
 %end

@@ -144,18 +144,30 @@ class KeyboardGlowRegressions(unittest.TestCase):
         style = hook[hook.index('static void keyboardglow_styleCap'):hook.index('static void keyboardglow_scheduleKeyRestyle')]
         unsafe = style[style.index('if (!keyboardglow_stateSafeNow(state))'):style.index('if (namedSpace && keyboardglow_stateSafeNow(state)')]
         self.assertIn('layout==nil || (state && state.keyboardglow_transientSafe)', unsafe)
-        self.assertLess(unsafe.index('keyboardglow_preserveDetachedTransientSpace(view,key)'),
+        self.assertLess(unsafe.index('keyboardglow_preserveDetachedTransientSpace(view,key,layout)'),
                         unsafe.index('keyboardglow_restoreKey(view)'))
-        carry = hook[hook.index('static BOOL keyboardglow_preserveDetachedTransientSpace'):hook.index('static void keyboardglow_clearRecentSafeSpaceContexts')]
+        carry = hook[hook.index('static BOOL keyboardglow_preserveDetachedTransientSpace'):hook.index('static BOOL keyboardglow_actionKey')]
         for token in ('view.window', 'last.keyboardglow_window!=view.window',
-                      'last.keyboardglow_key!=key', 'keyboardglow_safeTime>3.0',
-                      'keyboardglow_preserveSpaceLabelForRedraw(view)'):
+                      'last.keyboardglow_key!=key', 'last.keyboardglow_spacePresentationGeneration!=lastState.keyboardglow_presentationGeneration',
+                      'currentLayout && currentLayout!=lastLayout', 'candidate!=lastLayout',
+                      'keyboardglow_safeTime)>3.0', 'keyboardglow_preserveSpaceLabelForRedraw(view)',
+                      'clearAll=window==nil'):
             self.assertIn(token, carry)
-        self.assertIn('safe.keyboardglow_key = key', style)
         self.assertIn('keyboardglow_clearRecentSafeSpaceContexts(layout)', hook)
+        self.assertIn('state.keyboardglow_presentationGeneration++', hook)
+        transient = hook[hook.index('static BOOL keyboardglow_transientOrdinaryTraits'):hook.index('static KeyboardGlowLayoutState *keyboardglow_state')]
+        self.assertIn('state.keyboardglow_lastSafeSpaceView!=layout', transient)
+        self.assertIn('state.keyboardglow_lastSafeSpaceGeneration!=state.keyboardglow_presentationGeneration', transient)
+        self.assertIn('traits,kind)==state.keyboardglow_lastSafeKeyboardType', transient)
         show = hook[hook.index('- (void)showKeyboardWithInputMode:'):hook.index('- (void)_setReturnKeyEnabled:')]
         self.assertIn('if (!transientSafe)', show)
+        self.assertIn('state.keyboardglow_presentationGeneration++', show)
+        self.assertIn('state.keyboardglow_lastSafeSpaceGeneration=state.keyboardglow_presentationGeneration', show)
+        detached = hook[hook.index('- (void)didMoveToWindow'):hook.index('%end', hook.index('- (void)didMoveToWindow'))]
+        self.assertIn('state.keyboardglow_presentationGeneration++', detached)
+        self.assertIn('keyboardglow_clearRecentSafeSpaceContexts(layout)', detached)
         ctor = hook[hook.index('%ctor'):]
+
         self.assertNotIn('keyboardglow_tryInstallKeyboardHooks();', ctor)
         self.assertIn('keyboardglow_scheduleInstallRetries();', ctor)
         installer = hook[hook.index('static void keyboardglow_tryInstallKeyboardHooks(void) {'):hook.index('static void keyboardglow_scheduleInstallRetries(void) {')]
