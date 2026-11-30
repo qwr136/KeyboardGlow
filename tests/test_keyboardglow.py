@@ -139,6 +139,29 @@ class KeyboardGlowRegressions(unittest.TestCase):
         self.assertLess(hook.index('%orig', prepare, endPrepare),
                         hook.index('keyboardglow_styleCap((UIView *)self)', prepare, endPrepare))
 
+    def test_transient_space_detach_keeps_only_recent_same_key_title(self):
+        hook = source('Hooks/KeyboardGlowMain.xm')
+        style = hook[hook.index('static void keyboardglow_styleCap'):hook.index('static void keyboardglow_scheduleKeyRestyle')]
+        unsafe = style[style.index('if (!keyboardglow_stateSafeNow(state))'):style.index('if (namedSpace && keyboardglow_stateSafeNow(state)')]
+        self.assertIn('layout==nil || (state && state.keyboardglow_transientSafe)', unsafe)
+        self.assertLess(unsafe.index('keyboardglow_preserveDetachedTransientSpace(view,key)'),
+                        unsafe.index('keyboardglow_restoreKey(view)'))
+        carry = hook[hook.index('static BOOL keyboardglow_preserveDetachedTransientSpace'):hook.index('static void keyboardglow_clearRecentSafeSpaceContexts')]
+        for token in ('view.window', 'last.keyboardglow_window!=view.window',
+                      'last.keyboardglow_key!=key', 'keyboardglow_safeTime>3.0',
+                      'keyboardglow_preserveSpaceLabelForRedraw(view)'):
+            self.assertIn(token, carry)
+        self.assertIn('safe.keyboardglow_key = key', style)
+        self.assertIn('keyboardglow_clearRecentSafeSpaceContexts(layout)', hook)
+        show = hook[hook.index('- (void)showKeyboardWithInputMode:'):hook.index('- (void)_setReturnKeyEnabled:')]
+        self.assertIn('if (!transientSafe)', show)
+        ctor = hook[hook.index('%ctor'):]
+        self.assertNotIn('keyboardglow_tryInstallKeyboardHooks();', ctor)
+        self.assertIn('keyboardglow_scheduleInstallRetries();', ctor)
+        installer = hook[hook.index('static void keyboardglow_tryInstallKeyboardHooks(void) {'):hook.index('static void keyboardglow_scheduleInstallRetries(void) {')]
+        self.assertLess(installer.index('if (!layout || !keyView || !tree'), installer.index('keyboardglow_installNativeRendering('))
+        self.assertNotIn('objc_copyClassList', hook)
+
     def test_cross_app_shared_snapshot_is_seeded_and_refreshed(self):
         paths = source('Sources/KeyboardGlowPaths.h')
         prefs = source('Sources/KeyboardGlowPreferences.h')
@@ -199,7 +222,7 @@ class KeyboardGlowRegressions(unittest.TestCase):
         self.assertIn('O_APPEND', hook)
         self.assertIn('128 * 1024', hook)
         self.assertNotRegex(diagnostic, r'\.text|displayString|description')
-        for stage in ('keyplane-before-orig','keyplane-after-orig','style-after-call','style-after-transient-traits-rebuild','next-main-turn','touch-down','touch-up-before-restore'):
+        for stage in ('keyplane-before-orig','keyplane-after-orig','style-after-call','style-after-transient-traits-rebuild','next-main-turn','touch-down','touch-up-before-restore','retain-space-during-transient-detach'):
             self.assertIn(stage, hook)
         self.assertIn('sameSafeContext', hook)
         self.assertIn('retain-space-during-transient-traits', hook)

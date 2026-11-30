@@ -172,8 +172,12 @@ static void keyboardglow_runNativeTests(void) {
     keyboardglow_uikitCase(@"native-double-cache-immutable-originals", ^{
         keyboardglow_nativeFixtureSafe=YES; keyboardglow_nativeConfigure(YES,@"A");
         KeyboardGlowNativeFixtureGraph *g=keyboardglow_nativeFixtureGraph();
+        BOOL factoryWasLazy=objc_getAssociatedObject(KeyboardGlowNativeFixtureFactory.class,&keyboardglow_nativeDisplayHookKey)==nil &&
+            objc_getAssociatedObject(KeyboardGlowNativeFixtureFactory.class,&keyboardglow_nativeTraitsHookKey)==nil;
         @try {
             keyboardglow_nativeRender(g);
+            keyboardglow_uikitCheck(factoryWasLazy && objc_getAssociatedObject(KeyboardGlowNativeFixtureFactory.class,&keyboardglow_nativeDisplayHookKey)!=nil &&
+                objc_getAssociatedObject(KeyboardGlowNativeFixtureFactory.class,&keyboardglow_nativeTraitsHookKey)!=nil,@"actual factory class is hooked on first observed key draw");
             KeyboardGlowNativeTicket *t=keyboardglow_nativeTicketForView(g.view);
             keyboardglow_uikitCheck(t && keyboardglow_nativeAllValuesHaveSuffix(g.view.observedCache,t.keyboardglow_suffix),@"every outer string including token and flags namespaced");
             keyboardglow_uikitCheck([[g.view.observedDrawTraits hashString] isEqual:[@"native-hash" stringByAppendingString:t.keyboardglow_suffix]],@"inner namespace equals outer namespace exactly once");
@@ -228,12 +232,19 @@ static void keyboardglow_runNativeTests(void) {
     });
     keyboardglow_uikitCase(@"native-partial-factory-hook-never-authorizes", ^{
         keyboardglow_nativeConfigure(YES,@"A"); KeyboardGlowNativeFixtureGraph *g=keyboardglow_nativeFixtureGraph();
-        id recorded=objc_getAssociatedObject(KeyboardGlowNativeFixtureFactory.class,&keyboardglow_nativeTraitsHookKey);
+        SEL selector=@selector(traitsForKey:onKeyplane:);
+        Method method=class_getInstanceMethod(KeyboardGlowNativeFixtureFactory.class,selector);
+        IMP owned=method_getImplementation(method);
+        IMP foreign=imp_implementationWithBlock(^id(id receiver,id command,id key,id plane) {
+            (void)receiver; (void)command; (void)key; (void)plane;
+            KeyboardGlowNativeFixtureTraits *value=[KeyboardGlowNativeFixtureTraits new];
+            value.hashString=@"foreign-hash"; return value;
+        });
         @try {
-            objc_setAssociatedObject(KeyboardGlowNativeFixtureFactory.class,&keyboardglow_nativeTraitsHookKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            class_replaceMethod(KeyboardGlowNativeFixtureFactory.class,selector,foreign,method_getTypeEncoding(method));
             keyboardglow_nativeRender(g);
-            keyboardglow_uikitCheck(!keyboardglow_nativeTicketForView(g.view) && [[g.view.observedDrawTraits hashString] isEqual:@"native-hash"] && g.view.observedDrawContents==g.factory.nativeDisplay,@"partial install keeps both original caches and glyph");
-        } @finally { objc_setAssociatedObject(KeyboardGlowNativeFixtureFactory.class,&keyboardglow_nativeTraitsHookKey,recorded,OBJC_ASSOCIATION_RETAIN_NONATOMIC); [g.layout removeFromSuperview]; }
+            keyboardglow_uikitCheck(!keyboardglow_nativeTicketForView(g.view) && [[g.view.observedDrawTraits hashString] isEqual:@"foreign-hash"] && g.view.observedDrawContents==g.factory.nativeDisplay,@"changed traits IMP refuses to reauthorize partial hooks");
+        } @finally { class_replaceMethod(KeyboardGlowNativeFixtureFactory.class,selector,owned,method_getTypeEncoding(method)); [g.layout removeFromSuperview]; }
     });
     keyboardglow_uikitCase(@"native-disable-mid-draw-finishes-isolated-transaction", ^{
         keyboardglow_nativeConfigure(YES,@"A"); KeyboardGlowNativeFixtureGraph *g=keyboardglow_nativeFixtureGraph();

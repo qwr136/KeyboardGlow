@@ -9,16 +9,19 @@ class NativeRenderingTests(unittest.TestCase):
         for token in ('NSThread.isMainThread', 'keyboardglow_nativeSafeNow(layout)',
                       'keyboardglow_nativeGeneration', 'ctx.keyboardglow_window==layout.window',
                       'keyboardglow_nativeObject(layout,@"keyplane")==ctx.keyboardglow_plane',
-                      '@"Space-Key"', 'objc_copyClassList', 'keyboardglow_ownSignature',
+                      '@"Space-Key"', 'keyboardglow_ownSignature',
                       'class_replaceMethod', 'cacheKeysForRenderFlags:', 'traitsForKey:onKeyplane:',
-                      'keyboardglow_nativeFactoryControlled', 'keyboardglow_nativeTraitsCopy',
-                      'keyboardglow_nativeFinishTicket', 'copyWithZone:NULL',
+                      'keyboardglow_nativeFactoryControlled', 'keyboardglow_nativeInstallFactoryHooks',
+                      'keyboardglow_nativeTraitsCopy', 'keyboardglow_nativeFinishTicket', 'copyWithZone:NULL',
                       'com.minis.keyboardglow.space:', 'OBJC_ASSOCIATION_RETAIN_NONATOMIC'):
             self.assertIn(token, text)
         self.assertNotIn('setDisplayString:', text)
         self.assertNotIn('setValue:', text)
         self.assertNotIn('MSHookMemory', text)
-
+        self.assertNotIn('objc_copyClassList', text)
+        prepare=text[text.index('static KeyboardGlowNativeTicket *keyboardglow_nativePrepare'):text.index('BOOL keyboardglow_installNativeRendering')]
+        self.assertLess(prepare.index('keyboardglow_nativeInstallFactoryHooks(factory)'),
+                        prepare.index('keyboardglow_nativeFactoryControlled(factory'))
     def test_plain_contents_never_mutates_original(self):
         text = (ROOT/'Sources/KeyboardGlowEffects.m').read_text()
         plain = text[text.index('id keyboardglow_copyPlainDisplayContents'):]

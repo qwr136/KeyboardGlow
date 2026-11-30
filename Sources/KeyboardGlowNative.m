@@ -219,6 +219,56 @@ static BOOL keyboardglow_nativeFactoryControlled(id factory,SEL selector,const v
     }
     return NO;
 }
+static BOOL keyboardglow_nativeInstallFactoryHooks(id factory) {
+    if (!NSThread.isMainThread || !factory) return NO;
+    Class base=objc_getClass("UIKBRenderFactory"),cls=object_getClass(factory);
+    if (!base || !cls || !keyboardglow_nativeSubclass(cls,base)) return NO;
+    SEL display=NSSelectorFromString(@"displayContentsForKey:");
+    SEL traits=NSSelectorFromString(@"traitsForKey:onKeyplane:");
+    const char *one[]={"@"},*two[]={"@","@"};
+    Method dm=class_getInstanceMethod(cls,display),tm=class_getInstanceMethod(cls,traits);
+    if (!keyboardglow_signature(dm,"@",one,1) || !keyboardglow_signature(tm,"@",two,2)) return NO;
+    if (!keyboardglow_nativeFactoryControlled(factory,display,&keyboardglow_nativeDisplayHookKey)) {
+        if (objc_getAssociatedObject(cls,&keyboardglow_nativeDisplayHookKey)) return NO;
+        IMP original=method_getImplementation(dm);
+        IMP wrapper=imp_implementationWithBlock(^id(id target,id key) {
+            keyboardglow_displayDepth++;
+            id native=nil;
+            @try { native=((id(*)(id,SEL,id))original)(target,display,key); }
+            @finally { keyboardglow_displayDepth--; }
+            KeyboardGlowNativeTicket *ticket=keyboardglow_nativeScope();
+            if (keyboardglow_displayDepth || !keyboardglow_nativeTicketMatches(ticket,target,key)) return native;
+            ticket.keyboardglow_innerIssued=YES;
+            return ticket.keyboardglow_display;
+        });
+        class_replaceMethod(cls,display,wrapper,method_getTypeEncoding(dm));
+        Method installed=class_getInstanceMethod(cls,display);
+        if (!installed || method_getImplementation(installed)!=wrapper) return NO;
+        objc_setAssociatedObject(cls,&keyboardglow_nativeDisplayHookKey,[NSValue valueWithPointer:(void *)wrapper],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (!keyboardglow_nativeFactoryControlled(factory,traits,&keyboardglow_nativeTraitsHookKey)) {
+        if (objc_getAssociatedObject(cls,&keyboardglow_nativeTraitsHookKey)) return NO;
+        IMP original=method_getImplementation(tm);
+        IMP wrapper=imp_implementationWithBlock(^id(id target,id key,id plane) {
+            keyboardglow_traitsDepth++;
+            id value=nil;
+            @try { value=((id(*)(id,SEL,id,id))original)(target,traits,key,plane); }
+            @finally { keyboardglow_traitsDepth--; }
+            if (keyboardglow_traitsDepth) return value;
+            keyboardglow_captureNativeTraits(target,key,plane,value);
+            KeyboardGlowNativeTicket *ticket=keyboardglow_nativeScope();
+            if (!keyboardglow_nativeTicketMatches(ticket,target,key) || ticket.keyboardglow_plane!=plane) return value;
+            return ticket.keyboardglow_traits;
+        });
+        class_replaceMethod(cls,traits,wrapper,method_getTypeEncoding(tm));
+        Method installed=class_getInstanceMethod(cls,traits);
+        if (!installed || method_getImplementation(installed)!=wrapper) return NO;
+        objc_setAssociatedObject(cls,&keyboardglow_nativeTraitsHookKey,[NSValue valueWithPointer:(void *)wrapper],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    keyboardglow_nativeDisplayReady=YES;
+    return keyboardglow_nativeFactoryControlled(factory,display,&keyboardglow_nativeDisplayHookKey) &&
+        keyboardglow_nativeFactoryControlled(factory,traits,&keyboardglow_nativeTraitsHookKey);
+}
 static void keyboardglow_nativeFinishTicket(KeyboardGlowNativeTicket *ticket) {
     // Once custom keys are issued, finish with the same snapshot. Never mix a
     // native glyph into a custom cache. A late revoked transaction redraws last.
@@ -229,8 +279,7 @@ static void keyboardglow_nativeFinishTicket(KeyboardGlowNativeTicket *ticket) {
     });
 }
 static KeyboardGlowNativeTicket *keyboardglow_nativePrepare(UIView *view) {
-    if (!NSThread.isMainThread || !keyboardglow_nativeDisplayReady || !keyboardglow_nativeHashReady ||
-        !keyboardglow_nativeTitle.length) return nil;
+    if (!NSThread.isMainThread || !keyboardglow_nativeHashReady || !keyboardglow_nativeTitle.length) return nil;
     id key=keyboardglow_nativeObject(view,@"key"),plane=keyboardglow_nativeObject(view,@"keyplane");
     if (!keyboardglow_nativeSpace(key)) return nil;
     UIView *layout=nil;
@@ -240,6 +289,7 @@ static KeyboardGlowNativeTicket *keyboardglow_nativePrepare(UIView *view) {
     if (!layout) return nil;
     keyboardglow_nativeBindKey(view,key,plane,layout);
     id factory=keyboardglow_nativeObject(view,@"factory");
+    if (!keyboardglow_nativeInstallFactoryHooks(factory)) return nil;
     const char *one[]={"@"},*two[]={"@","@"};
     if (!keyboardglow_nativeFactoryControlled(factory,@selector(displayContentsForKey:),&keyboardglow_nativeDisplayHookKey) ||
         !keyboardglow_nativeFactoryControlled(factory,@selector(traitsForKey:onKeyplane:),&keyboardglow_nativeTraitsHookKey) ||
@@ -266,7 +316,7 @@ static KeyboardGlowNativeTicket *keyboardglow_nativePrepare(UIView *view) {
 BOOL keyboardglow_installNativeRendering(KeyboardGlowNativeSafetyCheck safeNow) {
     if (!NSThread.isMainThread) return NO;
     keyboardglow_nativeSafeNow=safeNow;
-    Class base=objc_getClass("UIKBRenderFactory"),keyClass=objc_getClass("UIKBKeyView");
+    Class keyClass=objc_getClass("UIKBKeyView");
     const char *viewArg[]={"@"};
     SEL outer=@selector(cacheKeysForRenderFlags:),draw=@selector(drawContentsOfRenderers:),show=@selector(displayLayer:);
     if (!keyboardglow_nativeHashReady && keyboardglow_ownSignature(keyClass,outer,"@",viewArg,1) &&
@@ -333,54 +383,5 @@ BOOL keyboardglow_installNativeRendering(KeyboardGlowNativeSafetyCheck safeNow) 
         class_replaceMethod(keyClass,show,sw,method_getTypeEncoding(sm));
         keyboardglow_nativeHashReady=YES;
     }
-    if (!base) return NO;
-    unsigned count=0;
-    Class *classes=objc_copyClassList(&count);
-    const char *one[]={"@"},*two[]={"@","@"};
-    for (unsigned i=0;i<count;i++) {
-        Class cls=classes[i];
-        if (!keyboardglow_nativeSubclass(cls,base)) continue;
-        SEL ds=NSSelectorFromString(@"displayContentsForKey:");
-        if (!objc_getAssociatedObject(cls,&keyboardglow_nativeDisplayHookKey) &&
-            keyboardglow_ownSignature(cls,ds,"@",one,1)) {
-            Method m=class_getInstanceMethod(cls,ds); IMP original=method_getImplementation(m);
-            IMP wrapper=imp_implementationWithBlock(^id(id factory,id key) {
-                keyboardglow_displayDepth++;
-                id native=nil;
-                @try { native=((id(*)(id,SEL,id))original)(factory,ds,key); }
-                @finally { keyboardglow_displayDepth--; }
-                KeyboardGlowNativeTicket *ticket=keyboardglow_nativeScope();
-                if (keyboardglow_displayDepth || !keyboardglow_nativeTicketMatches(ticket,factory,key)) return native;
-                // Use the preflight display snapshot from this same render transaction.
-                // Native objects and UIKBTree are never mutated, including on background draws.
-                ticket.keyboardglow_innerIssued=YES;
-                return ticket.keyboardglow_display;
-            });
-            class_replaceMethod(cls,ds,wrapper,method_getTypeEncoding(m));
-            objc_setAssociatedObject(cls,&keyboardglow_nativeDisplayHookKey,[NSValue valueWithPointer:(void *)wrapper],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            keyboardglow_nativeDisplayReady=YES;
-        }
-        // Public final traits are consumed by the renderer's own image cache.
-        // Hooking only _traitsForKey: is too early: factories can amend its result.
-        SEL ts=NSSelectorFromString(@"traitsForKey:onKeyplane:");
-        if (!objc_getAssociatedObject(cls,&keyboardglow_nativeTraitsHookKey) &&
-            keyboardglow_ownSignature(cls,ts,"@",two,2)) {
-            Method m=class_getInstanceMethod(cls,ts); IMP original=method_getImplementation(m);
-            IMP wrapper=imp_implementationWithBlock(^id(id factory,id key,id plane) {
-                keyboardglow_traitsDepth++;
-                id traits=nil;
-                @try { traits=((id(*)(id,SEL,id,id))original)(factory,ts,key,plane); }
-                @finally { keyboardglow_traitsDepth--; }
-                if (keyboardglow_traitsDepth) return traits;
-                keyboardglow_captureNativeTraits(factory,key,plane,traits);
-                KeyboardGlowNativeTicket *ticket=keyboardglow_nativeScope();
-                if (!keyboardglow_nativeTicketMatches(ticket,factory,key) || ticket.keyboardglow_plane!=plane) return traits;
-                return ticket.keyboardglow_traits;
-            });
-            class_replaceMethod(cls,ts,wrapper,method_getTypeEncoding(m));
-            objc_setAssociatedObject(cls,&keyboardglow_nativeTraitsHookKey,[NSValue valueWithPointer:(void *)wrapper],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
-    }
-    free(classes);
-    return keyboardglow_nativeDisplayReady && keyboardglow_nativeHashReady;
+    return keyboardglow_nativeHashReady;
 }

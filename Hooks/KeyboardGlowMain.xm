@@ -68,6 +68,7 @@ static unsigned keyboardglow_diagTouchRoleMask, keyboardglow_diagReturnMask;
 static unsigned keyboardglow_diagSpaceEvents;
 static char keyboardglow_pressedSpaceBoxKey, keyboardglow_lastSafeLayoutKey;
 static void keyboardglow_tryInstallKeyboardHooks(void);
+static void keyboardglow_scheduleInstallRetries(void);
 
 static void keyboardglow_appendDiagnosticFile(const char *event, const char *host, const char *detail) {
     NSString *path = keyboardglow_diagnosticLogPath();
@@ -326,11 +327,29 @@ static BOOL keyboardglow_recentSafeSpaceContext(UIView *view, UIView *layout) {
     KeyboardGlowLayoutState *layoutState=keyboardglow_state(layout);
     KeyboardGlowWeakViewBox *lastSafe=objc_getAssociatedObject(view,&keyboardglow_lastSafeLayoutKey);
     BOOL sameView=lastSafe.keyboardglow_view==layout && lastSafe.keyboardglow_window==view.window &&
-        (CACurrentMediaTime()-lastSafe.keyboardglow_safeTime)<=3.0;
+        lastSafe.keyboardglow_key==key && (CACurrentMediaTime()-lastSafe.keyboardglow_safeTime)<=3.0;
     BOOL sameLayout=layoutState.keyboardglow_lastSafeSpaceView &&
         layoutState.keyboardglow_lastSafeSpaceWindow==view.window &&
         (CACurrentMediaTime()-layoutState.keyboardglow_lastSafeSpaceTime)<=3.0;
     return view.window==layout.window && (sameView || sameLayout);
+}
+
+static BOOL keyboardglow_preserveDetachedTransientSpace(UIView *view,id key) {
+    id name=keyboardglow_object(key,@selector(name));
+    if (!NSThread.isMainThread || !view.window || !keyboardglow_spaceTitle.length || !key ||
+        ![name isKindOfClass:NSString.class] || ![name isEqualToString:@"Space-Key"]) return NO;
+    KeyboardGlowWeakViewBox *last=objc_getAssociatedObject(view,&keyboardglow_lastSafeLayoutKey);
+    if (!last || !last.keyboardglow_view || last.keyboardglow_window!=view.window ||
+        last.keyboardglow_key!=key || CACurrentMediaTime()-last.keyboardglow_safeTime>3.0) return NO;
+    return keyboardglow_preserveSpaceLabelForRedraw(view);
+}
+
+static void keyboardglow_clearRecentSafeSpaceContexts(UIView *layout) {
+    for (UIView *view in keyboardglow_keyViews.allObjects) {
+        KeyboardGlowWeakViewBox *last=objc_getAssociatedObject(view,&keyboardglow_lastSafeLayoutKey);
+        if (last.keyboardglow_view==layout)
+            objc_setAssociatedObject(view,&keyboardglow_lastSafeLayoutKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
 }
 
 static BOOL keyboardglow_actionKey(id key, KeyboardGlowLayoutState *state) {
@@ -379,6 +398,11 @@ static void keyboardglow_styleCap(UIView *view) {
     if (!keyboardglow_stateSafeNow(state)) {
         BOOL sameSafeContext=namedSpace && keyboardglow_recentSafeSpaceContext(view,layout);
         if (!sameSafeContext) {
+            BOOL transientDetach=layout==nil || (state && state.keyboardglow_transientSafe);
+            if (namedSpace && transientDetach && keyboardglow_preserveDetachedTransientSpace(view,key)) {
+                keyboardglow_diagSpaceView(view,"retain-space-during-transient-detach");
+                return;
+            }
             keyboardglow_diagOnce(&keyboardglow_diagNoSafeLayout,"keyboard-skip","input-traits-not-eligible");
             keyboardglow_restoreKey(view);
             if (namedSpace) keyboardglow_diagSpaceView(view,"skip-unsafe-traits");
@@ -400,6 +424,7 @@ static void keyboardglow_styleCap(UIView *view) {
     if (namedSpace && keyboardglow_stateSafeNow(state) && !state.keyboardglow_transientSafe) {
         KeyboardGlowWeakViewBox *safe = [KeyboardGlowWeakViewBox new];
         safe.keyboardglow_view = layout;
+        safe.keyboardglow_key = key;
         safe.keyboardglow_window = view.window;
         safe.keyboardglow_safeTime = CACurrentMediaTime();
         objc_setAssociatedObject(view, &keyboardglow_lastSafeLayoutKey, safe, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -504,7 +529,7 @@ static void keyboardglow_refreshConfiguration(void) {
     keyboardglow_diagOnce(&keyboardglow_diagLoadOnce, "configuration", "preference-snapshot-read");
     if (keyboardglow_diagnosticsEnabled && !wasDiagnosticsEnabled) {
         keyboardglow_diag("diagnostics-enabled", "sampling starts for next keyboard presentation");
-        keyboardglow_tryInstallKeyboardHooks();
+        keyboardglow_scheduleInstallRetries();
     }
     for (UIView *view in keyboardglow_keyViews.allObjects) {
         keyboardglow_restoreKey(view);
@@ -551,6 +576,7 @@ static void keyboardglow_refreshConfiguration(void) {
             state.keyboardglow_lastSafeSpaceTime=0;
             state.keyboardglow_hasLastSafeKeyboardType=NO;
             state.keyboardglow_transientSafe=NO;
+            keyboardglow_clearRecentSafeSpaceContexts(layout);
         }
         keyboardglow_refreshLayout(layout,!transientSafe);
     }
@@ -839,14 +865,16 @@ static void keyboardglow_tryInstallKeyboardHooks(void) {
         return;
     }
     if (!keyboardglow_supportedHost()) return;
-    keyboardglow_installNativeRendering(keyboardglow_nativeLayoutSafeNow);
     Class layout = objc_getClass("UIKeyboardLayoutStar");
     Class keyView = objc_getClass("UIKBKeyView");
     Class tree = objc_getClass("UIKBTree");
-    if (!layout || !tree || ![layout isSubclassOfClass:UIView.class]) {
+    if (!layout || !keyView || !tree || ![layout isSubclassOfClass:UIView.class]) {
         keyboardglow_diagOnce(&keyboardglow_diagLayoutOnce, "hook-class", "layout-or-tree-not-loaded");
         return;
     }
+    // Install only after keyboard classes exist; Native factory IMPs are hooked lazily
+    // from the concrete factory instance seen by a key view, never by global class scan.
+    keyboardglow_installNativeRendering(keyboardglow_nativeLayoutSafeNow);
     const char *show[] = {"@", "@", "@", "@", "@", @encode(BOOL)};
     const char *ret[] = {@encode(BOOL), "@", "i"};
     const char *one[] = {"@"};
@@ -928,7 +956,6 @@ static void keyboardglow_scheduleInstallRetries(void) {
         }
         keyboardglow_refreshConfiguration();
         keyboardglow_diagOnce(&keyboardglow_diagProcessOnce, "process-start", "tweak-constructor-ran");
-        keyboardglow_tryInstallKeyboardHooks();
         keyboardglow_scheduleInstallRetries();
     }
 }

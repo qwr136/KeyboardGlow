@@ -156,6 +156,16 @@ static void keyboardglow_uikitSynchronousCases(void) {
         keyboardglow_applyKeyAppearance(f.key,f.layers,@"fixture",UIColor.redColor);
         keyboardglow_uikitCheck(keyboardglow_uikitLabels(f.key).count == 1 && keyboardglow_uikitLabels(f.key).firstObject == label,@"redraw idempotent");
     });
+    keyboardglow_uikitCase(@"transient-detach-preserves-space-title", ^{
+        keyboardglow_uikitReset(); KeyboardGlowUIKitKGFixture *f=keyboardglow_uikitFixture();
+        keyboardglow_applyKeyAppearance(f.key,f.layers,@"fixture",UIColor.redColor);
+        UILabel *label=keyboardglow_uikitLabels(f.key).firstObject;
+        [f.key removeFromSuperview]; f.layers.keyboardglow_glyph.hidden=NO;
+        keyboardglow_uikitCheck(keyboardglow_preserveSpaceLabelForRedraw(f.key),@"same key keeps its visible title during temporary detach");
+        keyboardglow_uikitCheck(label.superview==f.key && f.layers.keyboardglow_glyph.hidden,@"detached interval retains custom glyph and hides native glyph");
+        [layout addSubview:f.key];
+        keyboardglow_uikitCheck(keyboardglow_spaceAppearanceState(f.key)==31u,@"same key restores fully visible after reattach");
+    });
     keyboardglow_uikitCase(@"glyph-identity-change-and-restore-all", ^{
         keyboardglow_uikitReset(); KeyboardGlowUIKitKGFixture *f = keyboardglow_uikitFixture();
         @autoreleasepool {
