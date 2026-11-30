@@ -20,7 +20,7 @@ output = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else root / 'artifacts
 name = 'KeyboardGlowEffectsUIKit'
 bundle_id = 'com.minis.KeyboardGlowEffectsUIKitTests'
 started = time.monotonic()
-deadline = started + 300
+deadline = started + 600
 active = None
 log = None
 udid = None
@@ -28,12 +28,12 @@ compiled = launched = False
 report = None
 receipt = {'suite': name, 'status': 'NOT_RUN', 'compiled': False, 'launched': False,
            'runtime_executed': False, 'scope': 'Simulator UIKit isolated layers, NOT iOS 16.5 Apple keyboard acceptance',
-           'deadline_seconds': 300}
+           'deadline_seconds': 600}
 
 def remaining():
     value = deadline - time.monotonic()
     if value <= 0:
-        raise TimeoutError('UIKit total deadline exceeded (300 seconds)')
+        raise TimeoutError('UIKit total deadline exceeded (600 seconds)')
     return value
 
 def stop_child():
@@ -45,7 +45,7 @@ def stop_child():
 
 def alarm_handler(signum, frame):
     stop_child()
-    raise TimeoutError('UIKit total deadline exceeded (300 seconds)')
+    raise TimeoutError('UIKit total deadline exceeded (600 seconds)')
 
 def run(*args, allow_failure=False):
     global active
@@ -104,6 +104,10 @@ try:
     candidates.sort(key=lambda item: (item[2]['state'] == 'Booted', 'iPhone' in item[2]['name'], item[0]), reverse=True)
     _, runtime, device = candidates[0]
     udid = device['udid']
+    # Boot as soon as the simulator is selected so first-run data migration
+    # overlaps with compilation instead of consuming the runtime test budget.
+    if device['state'] != 'Booted':
+        run('xcrun', 'simctl', 'boot', udid)
     sdk = run('xcrun', '--sdk', 'iphonesimulator', '--show-sdk-path')
     arch = platform.machine()
     if arch not in ('arm64', 'x86_64'):
@@ -128,19 +132,22 @@ try:
             '-o', app/name)
         compiled = True
         run('/usr/bin/codesign', '--force', '--sign', '-', app)
-        if device['state'] != 'Booted':
-            run('xcrun', 'simctl', 'boot', udid)
         run('xcrun', 'simctl', 'bootstatus', udid, '-b')
         run('xcrun', 'simctl', 'install', udid, app)
         container = Path(run('xcrun', 'simctl', 'get_app_container', udid, bundle_id, 'data'))
         source = container / 'Documents' / (name + '.json')
+        progress_source = container / 'Documents' / (name + '-progress.json')
         source.unlink(missing_ok=True)
+        progress_source.unlink(missing_ok=True)
         run('xcrun', 'simctl', 'launch', '--terminate-running-process', udid, bundle_id)
         launched = True
         while not source.is_file():
+            if progress_source.is_file():
+                shutil.copy2(progress_source,output/(name+'-progress.json'))
             time.sleep(min(0.2, remaining()))
         report = json.loads(source.read_text(encoding='utf-8'))
         shutil.copy2(source, output/source.name)
+        (output/(name+'-progress.json')).unlink(missing_ok=True)
         receipt['runtime_executed'] = True
         cases = report.get('cases', [])
         if (report.get('suite') != name or report.get('completed') is not True or

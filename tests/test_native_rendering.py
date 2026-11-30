@@ -41,7 +41,16 @@ class NativeRenderingTests(unittest.TestCase):
         self.assertIn('objc_msgSend)(fresh,@selector(setDisplayString:)', plain)
         self.assertNotIn('objc_msgSend)(original,@selector(setDisplayString:)', plain)
 
-    def test_uikit_is_build_gate(self):
+    def test_uikit_runner_overlaps_cold_boot_and_records_finite_progress(self):
+        runner=(ROOT/'tests/ui/run_simulator.py').read_text()
+        self.assertIn('deadline = started + 600',runner)
+        self.assertIn("'deadline_seconds': 600",runner)
+        self.assertLess(runner.index("run('xcrun', 'simctl', 'boot', udid)"),
+                        runner.index("run('xcrun', '--sdk', 'iphonesimulator', 'clang'"))
+        self.assertIn("progress_source = container / 'Documents' / (name + '-progress.json')",runner)
+        self.assertIn("shutil.copy2(progress_source,output/(name+'-progress.json'))",runner)
+        self.assertIn('keyboardglow_uikitWriteProgress();',(ROOT/'tests/ui/KeyboardGlowUIKitTests.m').read_text())
+        self.assertNotIn('total deadline exceeded (300 seconds)',runner)
         text=(ROOT/'.github/workflows/build.yml').read_text()
         self.assertLess(text.index('run: sh tests/run_effects_uikit_tests.sh reports/uikit'),
                         text.index('- name: Build Package'))

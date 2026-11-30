@@ -15,11 +15,23 @@ static __weak CALayer *keyboardglow_detachedGlyph;
 static void keyboardglow_uikitCheck(BOOL ok, NSString *message) {
     if (!ok) @throw [NSException exceptionWithName:@"UIKitAssertion" reason:message userInfo:nil];
 }
+static void keyboardglow_uikitWriteProgress(void) {
+    if (!results) return;
+    NSUInteger failures=0;
+    for (NSDictionary *c in results) if (![c[@"passed"] boolValue]) failures++;
+    NSDictionary *progress=@{@"suite":@"KeyboardGlowEffectsUIKit",@"completed":@NO,
+        @"main_thread":@(NSThread.isMainThread),@"cases":[results copy],
+        @"total":@(results.count),@"passed":@(results.count-failures),@"failed":@(failures)};
+    NSData *data=[NSJSONSerialization dataWithJSONObject:progress options:NSJSONWritingPrettyPrinted error:nil];
+    NSString *documents=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+    if (data && documents.length) [data writeToFile:[documents stringByAppendingPathComponent:@"KeyboardGlowEffectsUIKit-progress.json"] atomically:YES];
+}
 static void keyboardglow_uikitCase(NSString *name, void (^body)(void)) {
     @autoreleasepool {
         CFTimeInterval start = CACurrentMediaTime();
         @try { body(); [results addObject:@{@"name":name,@"passed":@YES,@"seconds":@(CACurrentMediaTime()-start)}]; }
         @catch (NSException *e) { [results addObject:@{@"name":name,@"passed":@NO,@"error":e.reason ?: e.name,@"seconds":@(CACurrentMediaTime()-start)}]; }
+        keyboardglow_uikitWriteProgress();
     }
 }
 // Observe production-state lifetime without reading/guessing association keys.
