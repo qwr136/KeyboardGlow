@@ -32,9 +32,9 @@ class RenderRecoveryTests(unittest.TestCase):
         self.assertIn('box.keyboardglow_releaseDeadline<=CACurrentMediaTime()',released)
         self.assertIn('box.keyboardglow_releaseDeadline,&reason',released)
         resolve=hook[hook.index('static UIView *keyboardglow_normalKeyViewAfterRelease'):hook.index('static UIView *keyboardglow_resolveCurrentCap')]
-        self.assertIn('candidate!=box.keyboardglow_view',resolve)
         self.assertIn('keyboardglow_normalReleaseGeometryMatches',resolve)
         self.assertIn('keyboardglow_object(candidate,@selector(key))==box.keyboardglow_key',resolve)
+        self.assertNotIn('candidate!=box.keyboardglow_view',resolve)
         resolver=hook[hook.index('static UIView *keyboardglow_resolveCurrentCap'):hook.index('static BOOL keyboardglow_refreshReleasedCap')]
         self.assertIn('if (box.keyboardglow_touchEnded) return keyboardglow_normalKeyViewAfterRelease(layout,box)',resolver)
         self.assertLess(resolver.index('if (box.keyboardglow_touchEnded) return keyboardglow_normalKeyViewAfterRelease(layout,box)'),
@@ -51,15 +51,26 @@ class RenderRecoveryTests(unittest.TestCase):
         self.assertIn('fabs(t.m12)<eps',helper)
         self.assertIn('isfinite(values[i])',helper)
         self.assertIn('!keyboardglow_axisAlignedTransform(background.transform)',effects)
-        self.assertIn('tint.frame=background.frame',effects)
+        self.assertIn('tint.bounds=background.bounds',effects)
+        self.assertIn('tint.position=background.position',effects)
+        self.assertIn('tint.transform=background.transform',effects)
 
-    def test_detached_old_zero_opacity_cannot_collapse_remaining_fade(self):
+    def test_handoff_animation_starts_from_explicit_visible_opacity(self):
+        effects=src('Sources/KeyboardGlowEffects.m')
+        handoff=effects[effects.index('BOOL keyboardglow_handoffPressedFade'):effects.index('void keyboardglow_fadePressedFallback')]
+        self.assertIn('keyboardglow_fadePressedTintStateUntilFrom(fresh,deadline,alpha)',handoff)
+        explicit=effects[effects.index('static void keyboardglow_fadePressedTintStateUntilFrom'):effects.index('static void keyboardglow_fadePressedTintStateUntil(')]
+        self.assertIn('fade.fromValue=@(visible)',explicit)
+        self.assertIn('fade.duration=MIN(1.8,remaining)',explicit)
+        self.assertIn('sample>0.01',handoff)
+
         effects=src('Sources/KeyboardGlowEffects.m')
         handoff=effects[effects.index('BOOL keyboardglow_handoffPressedFade'):effects.index('void keyboardglow_fadePressedFallback')]
         self.assertIn('oldTint.superlayer==oldOwner.layer',handoff)
         self.assertIn('oldOwner.window==layout.window',handoff)
         self.assertIn('if (isfinite(sample) && sample>0.01) alpha=MIN(alpha,sample)',handoff)
         self.assertIn('currentFadeVisible',handoff)
+        self.assertIn('CATransform3DEqualToTransform(current.keyboardglow_tint.transform,background.transform)',handoff)
 
     def test_effects_preserve_strict_layers_and_report_real_outcome(self):
         effects=src('Sources/KeyboardGlowEffects.m')
@@ -67,7 +78,7 @@ class RenderRecoveryTests(unittest.TestCase):
         for reason in ('appearance-combined-layer','appearance-background-parent','appearance-glyph-parent','appearance-glyph-empty','appearance-layer-order'):
             self.assertIn(reason,effects)
         handoff=effects[effects.index('BOOL keyboardglow_handoffPressedFade'):effects.index('void keyboardglow_fadePressedFallback')]
-        for guard in ('remaining<=0','remaining>1.8','bi<ti && ti<gi','keyboardglow_nativeLayoutForKeyView(newKey)!=layout','keyboardglow_fadePressedTintStateUntil(fresh,deadline)'):
+        for guard in ('remaining<=0','remaining>1.8','bi<ti && ti<gi','keyboardglow_nativeLayoutForKeyView(newKey)!=layout','keyboardglow_fadePressedTintStateUntilFrom(fresh,deadline,alpha)'):
             self.assertIn(guard,handoff)
         self.assertNotIn('[layout.layer addSublayer:',handoff)
         self.assertNotIn('addSubview:',handoff)

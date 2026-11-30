@@ -256,7 +256,10 @@ BOOL keyboardglow_showPressedKey(UIView *layout, UIView *keyView,
 
     CALayer *tint=[CALayer layer];
     tint.name=@"KeyboardGlow.pressed-key-background";
-    tint.frame=background.frame;
+    tint.bounds=background.bounds;
+    tint.position=background.position;
+    tint.anchorPoint=background.anchorPoint;
+    tint.transform=background.transform;
     tint.backgroundColor=color.CGColor;
     tint.opacity=0.62;
     CALayer *mask=[CALayer layer];
@@ -335,15 +338,14 @@ BOOL keyboardglow_showPressedGeometry(UIView *layout, CGRect frame, CGFloat radi
     return YES;
 }
 
-static void keyboardglow_fadePressedTintStateUntil(KeyboardGlowPressedTint *state,CFTimeInterval deadline) {
-    CALayer *tint = state.keyboardglow_tint;
+static void keyboardglow_fadePressedTintStateUntilFrom(KeyboardGlowPressedTint *state,CFTimeInterval deadline,CGFloat explicitOpacity) {
+    CALayer *tint=state.keyboardglow_tint;
     if (!state || !tint) return;
-    UIView *keyView = state.keyboardglow_keyView;
-    if (!state.keyboardglow_isLayoutFallback && (!keyView || tint.superlayer != keyView.layer)) {
-        keyboardglow_removePressedTint(state);
-        return;
+    UIView *keyView=state.keyboardglow_keyView;
+    if (!state.keyboardglow_isLayoutFallback && (!keyView || tint.superlayer!=keyView.layer)) {
+        keyboardglow_removePressedTint(state); return;
     }
-    const CFTimeInterval remaining=deadline-CACurrentMediaTime();
+    CFTimeInterval remaining=deadline-CACurrentMediaTime();
     if (remaining<=0) { keyboardglow_removePressedTint(state); return; }
     if (state.keyboardglow_fadeDeadline>0 && [tint animationForKey:@"KeyboardGlow.pressed-key-fade"] &&
         fabs(state.keyboardglow_fadeDeadline-deadline)<0.001) return;
@@ -351,22 +353,31 @@ static void keyboardglow_fadePressedTintStateUntil(KeyboardGlowPressedTint *stat
     UIView *layout=state.keyboardglow_layout;
     if (state.keyboardglow_isLayoutFallback && objc_getAssociatedObject(layout,&keyboardglow_pressedLayoutTintKey)==state)
         objc_setAssociatedObject(layout,&keyboardglow_pressedLayoutTintKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    float visible = tint.presentationLayer ? tint.presentationLayer.opacity : tint.opacity;
+    CGFloat visible=isfinite(explicitOpacity) ? MIN(1.0,MAX(0.0,explicitOpacity)) : 0.0;
     [tint removeAllAnimations];
-    CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
-    const CFTimeInterval maximumFadeDuration = MIN(1.8,remaining);
-    fade.fromValue = @(visible); fade.toValue = @0; fade.duration = maximumFadeDuration;
-    fade.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"opacity"];
+    fade.fromValue=@(visible); fade.toValue=@0; fade.duration=MIN(1.8,remaining);
+    fade.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
     [CATransaction begin];
     [CATransaction setCompletionBlock:^{
         if (state.keyboardglow_isLayoutFallback) keyboardglow_removePressedTint(state);
-        else if (objc_getAssociatedObject(keyView, &keyboardglow_pressedTintKey) == state)
-            keyboardglow_removePressedTint(state);
+        else if (objc_getAssociatedObject(keyView,&keyboardglow_pressedTintKey)==state) keyboardglow_removePressedTint(state);
     }];
-    [CATransaction setDisableActions:YES]; tint.opacity = 0;
-    [CATransaction setDisableActions:NO];
-    [tint addAnimation:fade forKey:@"KeyboardGlow.pressed-key-fade"];
+    [CATransaction setDisableActions:YES]; tint.opacity=0;
+    [CATransaction setDisableActions:NO]; [tint addAnimation:fade forKey:@"KeyboardGlow.pressed-key-fade"];
     [CATransaction commit];
+}
+
+static void keyboardglow_fadePressedTintStateUntil(KeyboardGlowPressedTint *state,CFTimeInterval deadline) {
+    CALayer *tint=state.keyboardglow_tint;
+    CGFloat model=tint.opacity;
+    CALayer *presentation=tint.presentationLayer;
+    CGFloat sampled=presentation ? presentation.opacity : model;
+    // If CoreAnimation has not committed a newly rendered tint yet, prefer the
+    // model alpha. A zero presentation sample must not erase a visibly installed cap.
+    CGFloat visible=(isfinite(sampled) && sampled>0.01) ? sampled :
+        ((isfinite(model) && model>0.01) ? model : (state.keyboardglow_isLayoutFallback ? 0.42 : 0.62));
+    keyboardglow_fadePressedTintStateUntilFrom(state,deadline,visible);
 }
 
 static void keyboardglow_fadePressedTintState(KeyboardGlowPressedTint *state) {
@@ -419,9 +430,15 @@ BOOL keyboardglow_handoffPressedFade(UIView *layout,UIView *oldKey,UIView *newKe
         CGRectEqualToRect(current.keyboardglow_tint.mask.contentsRect,background.contentsRect) &&
         CGRectEqualToRect(current.keyboardglow_tint.mask.contentsCenter,background.contentsCenter) &&
         [current.keyboardglow_tint.mask.contentsGravity isEqual:background.contentsGravity] &&
-        current.keyboardglow_tint.zPosition==background.zPosition;
+        current.keyboardglow_tint.zPosition==background.zPosition &&
+        CATransform3DEqualToTransform(current.keyboardglow_tint.transform,background.transform) &&
+        CGPointEqualToPoint(current.keyboardglow_tint.position,background.position) &&
+        CGPointEqualToPoint(current.keyboardglow_tint.anchorPoint,background.anchorPoint);
     CALayer *currentPresentation=current.keyboardglow_tint.presentationLayer;
-    BOOL currentFadeVisible=!currentPresentation || currentPresentation.opacity>0.01 || remaining<=0.10;
+    CABasicAnimation *currentFade=(id)[current.keyboardglow_tint animationForKey:@"KeyboardGlow.pressed-key-fade"];
+    CGFloat fromOpacity=[currentFade.fromValue respondsToSelector:@selector(doubleValue)]?[currentFade.fromValue doubleValue]:0;
+    BOOL currentFadeVisible=currentFade && isfinite(fromOpacity) && fromOpacity>0.01 &&
+        (!currentPresentation || currentPresentation.opacity>0.01 || remaining<=0.10);
     if (unchanged && current && currentFadeVisible && current.keyboardglow_layout==layout && current.keyboardglow_tint.superlayer==newKey.layer &&
         fabs(current.keyboardglow_fadeDeadline-deadline)<0.001 &&
         CGRectEqualToRect(current.keyboardglow_tint.frame,layers.keyboardglow_background.frame) &&
@@ -451,7 +468,7 @@ BOOL keyboardglow_handoffPressedFade(UIView *layout,UIView *oldKey,UIView *newKe
             keyboardglow_removePressedTint(entry);
     [CATransaction begin]; [CATransaction setDisableActions:YES];
     fresh.keyboardglow_tint.opacity=alpha; [CATransaction commit];
-    keyboardglow_fadePressedTintStateUntil(fresh,deadline);
+    keyboardglow_fadePressedTintStateUntilFrom(fresh,deadline,alpha);
     if (reason) *reason="fade-retargeted-to-current-key";
     return YES;
 }

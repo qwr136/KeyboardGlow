@@ -903,7 +903,7 @@ static UIView *keyboardglow_normalKeyViewAfterRelease(UIView *layout,KeyboardGlo
         UIView *parent=queue[i]; NSUInteger depth=0;
         for (UIView *v=parent;v && v!=layout;v=v.superview) if (++depth>32) return nil;
         for (UIView *candidate in parent.subviews) {
-            if ([candidate isKindOfClass:keyboardglow_keyViewClass] && candidate!=box.keyboardglow_view &&
+            if ([candidate isKindOfClass:keyboardglow_keyViewClass] &&
                 candidate.window==layout.window && !candidate.hidden && candidate.alpha>0.01 &&
                 keyboardglow_object(candidate,@selector(key))==box.keyboardglow_key &&
                 keyboardglow_object(candidate,@selector(keyplane))==plane &&
