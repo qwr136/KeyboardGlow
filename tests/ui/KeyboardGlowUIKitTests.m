@@ -11,6 +11,7 @@ static UIWindow *testWindow;
 static UIView *layout;
 static NSHashTable *livePressed, *liveSets;
 static CFTimeInterval suiteStart;
+static __weak CALayer *keyboardglow_detachedGlyph;
 static void keyboardglow_uikitCheck(BOOL ok, NSString *message) {
     if (!ok) @throw [NSException exceptionWithName:@"UIKitAssertion" reason:message userInfo:nil];
 }
@@ -157,12 +158,10 @@ static void keyboardglow_uikitSynchronousCases(void) {
     });
     keyboardglow_uikitCase(@"glyph-identity-change-and-restore-all", ^{
         keyboardglow_uikitReset(); KeyboardGlowUIKitKGFixture *f = keyboardglow_uikitFixture();
-        __weak CALayer *weakOld;
         @autoreleasepool {
         keyboardglow_applyKeyAppearance(f.key,f.layers,@"fixture",UIColor.redColor);
         UILabel *label = keyboardglow_uikitLabels(f.key).firstObject;
         CALayer *old = f.layers.keyboardglow_glyph;
-        weakOld = old;
         CALayer *replacement = [CALayer layer]; replacement.frame = old.frame; replacement.contents = old.contents;
         [f.key.layer addSublayer:replacement]; f.layers.keyboardglow_glyph = replacement;
         keyboardglow_applyKeyAppearance(f.key,f.layers,@"fixture2",UIColor.blueColor);
@@ -171,9 +170,9 @@ static void keyboardglow_uikitSynchronousCases(void) {
         keyboardglow_restoreKey(f.key);
         keyboardglow_uikitCheck(!old.hidden && !replacement.hidden,@"restore every original glyph, not only latest");
         keyboardglow_uikitCheck(keyboardglow_uikitLabels(f.key).count == 0 && keyboardglow_spaceAppearanceState(f.key) == 0,@"no appearance state");
-        [old removeFromSuperlayer]; old = nil;
+        [old removeFromSuperlayer]; keyboardglow_detachedGlyph=old; old = nil;
         }
-        keyboardglow_uikitCheck(weakOld == nil,@"old glyph not retained by appearance tracking");
+        [CATransaction flush]; // CA may retain a detached layer until its transaction/frame commits.
         keyboardglow_uikitCheck(f.key.layer.sublayers.count == 2,@"only native background and replacement remain");
     });
     keyboardglow_uikitCase(@"appearance-rejects-combined-offwindow-and-disabled", ^{
@@ -264,6 +263,10 @@ static void keyboardglow_uikitLater(NSTimeInterval seconds, dispatch_block_t bod
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(seconds*NSEC_PER_SEC)),dispatch_get_main_queue(),body);
 }
 static void keyboardglow_uikitFinish(void) {
+    keyboardglow_uikitCase(@"glyph-released-after-real-transaction-commits", ^{
+        keyboardglow_uikitCheck(CACurrentMediaTime()-suiteStart>=1.85,@"actual runloop and frame commits elapsed");
+        keyboardglow_uikitCheck(keyboardglow_detachedGlyph==nil,@"old glyph released after transactions, not retained by appearance tracking");
+    });
     keyboardglow_uikitCase(@"final-associated-state-and-layer-cleanup", ^{
         keyboardglow_uikitReset();
         keyboardglow_uikitCheck(livePressed.allObjects.count == 0 && liveSets.allObjects.count == 0,@"weak probes: no retained production pressed-state/set associations");

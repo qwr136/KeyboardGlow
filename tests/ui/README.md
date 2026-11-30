@@ -8,7 +8,7 @@ sh tests/run_effects_uikit_tests.sh reports/uikit
 
 Uses the installed `iphonesimulator` SDK and a compatible already-installed iOS Simulator device. Optional `KEYBOARDGLOW_SIMULATOR_UDID` chooses an installed device. Nothing is installed/downloaded; no Xcode project, package manager, Theos or test dependencies are needed. A single 300s deadline covers SDK discovery, clang, boot, install, launch and receipt retrieval. The dedicated app is terminated on success; the user's simulator is not shut down.
 
-The compiler **links production `Sources/KeyboardGlowEffects.m` and `Sources/KeyboardGlowStyle.m`**, not a copy or string-based reimplementation. The host creates real UIWindow/UIView/CALayer/UILabel instances, executes production functions on main, and waits for actual CoreAnimation callbacks (two 1.85s fade waits plus two replacement races). The named `KGUPlainDisplay` class is only a prefixed display-content logic/ABI fixture, not a UIKit substitute.
+The compiler **links production `Sources/KeyboardGlowEffects.m` and `Sources/KeyboardGlowStyle.m`**, and includes the actual `Sources/KeyboardGlowNative.m` inside a prefixed runtime fixture. The host creates real UIWindow/UIView/CALayer/UILabel instances, executes production functions on main, and waits for actual CoreAnimation callbacks. Display, factory, traits, and key-view logic fixtures use project-prefixed classes and do not hook Simulator Apple's private keyboard classes. Native cases exercise both cache namespaces, title changes, disable/restore, partial-hook refusal, and revocation during drawing; they do not establish target-device ABI or private dispatch acceptance.
 
 Reports:
 
@@ -25,18 +25,16 @@ Safe independent background/glyph ordering; custom label is visibly attached in 
 
 The state-lifetime probes add an inherited `init` override only to the two production pressed-state subclasses, forwarding to the original IMP and recording weak references. They do not change production sources, association keys, animation time or UIKit behavior. A production class/selector change is a test-maintenance failure, never silently ignored.
 
-## CI integration (not applied: current policy forbids another job)
+## CI integration
 
-`tests/test_workflow_policy.py:112` requires exactly `{test, build, release}`. Adding a UIKit job without an authorized policy update would break Source Tests. Neither workflow nor policy/toolchain locks were changed here.
-
-Smallest integration after the owner approves: in the existing macOS job, immediately after policy-selected Xcode selection, add this one step:
+The existing macOS Build job executes the UIKit gate before package building. The exact `{test, build, release}` job policy and toolchain locks are unchanged. The gate is:
 
 ```yaml
       - name: Execute production Effects in real Simulator UIKit
         run: sh tests/run_effects_uikit_tests.sh reports/uikit
 ```
 
-The existing always-running `Upload diagnostics` step already uploads `reports/`, including all UIKit JSON/log files. No new artifact action, toolchain install, global `xcode-select`, runtime download, or Source/Build dependency change is necessary. If the owner instead permits a separate job, use the proposed `ci-uikit-job.yml` and explicitly update the exact-job policy before applying it.
+The always-running `Upload diagnostics` step uploads all UIKit JSON/log evidence under `reports/`. Any compile, launch, execution, assertion, receipt, or deadline failure stops the package build. No extra job or runtime installation is required.
 
 ## Validation boundary
 
