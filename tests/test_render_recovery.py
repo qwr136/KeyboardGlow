@@ -31,8 +31,35 @@ class RenderRecoveryTests(unittest.TestCase):
         released=hook[hook.index('static BOOL keyboardglow_refreshReleasedCap'):hook.index('static void keyboardglow_refreshPressedCap(UIView *view) {')]
         self.assertIn('box.keyboardglow_releaseDeadline<=CACurrentMediaTime()',released)
         self.assertIn('box.keyboardglow_releaseDeadline,&reason',released)
+        resolve=hook[hook.index('static UIView *keyboardglow_normalKeyViewAfterRelease'):hook.index('static UIView *keyboardglow_resolveCurrentCap')]
+        self.assertIn('candidate!=box.keyboardglow_view',resolve)
+        self.assertIn('keyboardglow_normalReleaseGeometryMatches',resolve)
+        self.assertIn('keyboardglow_object(candidate,@selector(key))==box.keyboardglow_key',resolve)
+        resolver=hook[hook.index('static UIView *keyboardglow_resolveCurrentCap'):hook.index('static BOOL keyboardglow_refreshReleasedCap')]
+        self.assertIn('if (box.keyboardglow_touchEnded) return keyboardglow_normalKeyViewAfterRelease(layout,box)',resolver)
+        self.assertLess(resolver.index('if (box.keyboardglow_touchEnded) return keyboardglow_normalKeyViewAfterRelease(layout,box)'),
+                        resolver.index('if (!view && !box.keyboardglow_touchEnded) view=box.keyboardglow_view'))
+        self.assertNotIn('else if (!CATransform3DIsIdentity(background.transform))',hook[hook.index('static KeyboardGlowLayers *keyboardglow_pressedLayers'):hook.index('static BOOL keyboardglow_recentSafeSpaceContext')])
         touchup=hook[hook.index('- (void)touchUp:'):hook.index('- (void)touchCancelled:')]
         self.assertLess(touchup.index('%orig;'),touchup.index('keyboardglow_afterNativeRelease'))
+
+    def test_pressed_transform_accepts_bounded_axis_aligned_scale_and_rejects_rotation(self):
+        effects=src('Sources/KeyboardGlowEffects.m')
+        helper=effects[effects.index('static BOOL keyboardglow_axisAlignedTransform'):effects.index('@implementation KeyboardGlowLayers')]
+        self.assertIn('t.m11>=0.35 && t.m11<=3.0',helper)
+        self.assertIn('t.m22>=0.35 && t.m22<=3.0',helper)
+        self.assertIn('fabs(t.m12)<eps',helper)
+        self.assertIn('isfinite(values[i])',helper)
+        self.assertIn('!keyboardglow_axisAlignedTransform(background.transform)',effects)
+        self.assertIn('tint.frame=background.frame',effects)
+
+    def test_detached_old_zero_opacity_cannot_collapse_remaining_fade(self):
+        effects=src('Sources/KeyboardGlowEffects.m')
+        handoff=effects[effects.index('BOOL keyboardglow_handoffPressedFade'):effects.index('void keyboardglow_fadePressedFallback')]
+        self.assertIn('oldTint.superlayer==oldOwner.layer',handoff)
+        self.assertIn('oldOwner.window==layout.window',handoff)
+        self.assertIn('if (isfinite(sample) && sample>0.01) alpha=MIN(alpha,sample)',handoff)
+        self.assertIn('currentFadeVisible',handoff)
 
     def test_effects_preserve_strict_layers_and_report_real_outcome(self):
         effects=src('Sources/KeyboardGlowEffects.m')

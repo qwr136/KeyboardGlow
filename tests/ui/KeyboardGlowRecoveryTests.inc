@@ -1,6 +1,50 @@
 // Real UIKit regression for current-key retry inputs and fixed-deadline release handoff.
 static void keyboardglow_uikitLater(NSTimeInterval seconds, dispatch_block_t body);
 static void keyboardglow_uikitRecoveryCases(void) {
+    keyboardglow_uikitCase(@"appearance-and-pressed-tint-accept-bounded-axis-scale-only", ^{
+        keyboardglow_uikitReset(); KeyboardGlowUIKitKGFixture *f=keyboardglow_uikitFixture();
+        f.layers.keyboardglow_background.transform=CATransform3DMakeScale(1.02,1.02,1);
+        f.layers.keyboardglow_glyph.transform=CATransform3DMakeScale(1.02,1.02,1);
+        const char *reason=NULL;
+        keyboardglow_uikitCheck(keyboardglow_applyKeyAppearanceWithReason(f.key,f.layers,@"Custom",nil,&reason) &&
+            !strcmp(reason,"appearance-applied") && keyboardglow_spaceAppearanceState(f.key)==31u,
+            @"finite axis-aligned magnification preserves owned space label");
+        keyboardglow_restoreKey(f.key);
+        keyboardglow_uikitCheck(keyboardglow_showPressedKey(layout,f.key,f.layers,UIColor.redColor,&reason),
+            @"finite axis-aligned magnification supports exact background tint");
+        CALayer *tint=keyboardglow_uikitNamed(f.key.layer,@"KeyboardGlow.pressed-key-background");
+        keyboardglow_uikitCheck(tint && CGRectEqualToRect(tint.frame,f.layers.keyboardglow_background.frame) &&
+            keyboardglow_uikitPixel(f.key,CGPointMake(5,5))[1].intValue<205 &&
+            keyboardglow_uikitPixel(f.key,CGPointMake(50,22))[0].intValue<20,
+            @"scaled tint follows cap geometry and keeps glyph above color");
+        keyboardglow_endGlow(layout,YES);
+        f.layers.keyboardglow_background.transform=CATransform3DMakeRotation(0.1,0,0,1);
+        keyboardglow_uikitCheck(!keyboardglow_applyKeyAppearanceWithReason(f.key,f.layers,@"Custom",nil,&reason) &&
+            !strcmp(reason,"appearance-background-transform"),@"rotation remains fail closed");
+        keyboardglow_uikitCheck(!keyboardglow_showPressedKey(layout,f.key,f.layers,UIColor.redColor,&reason),
+            @"rotation does not guess a pressed tint frame");
+        keyboardglow_uikitReset();
+    });
+    keyboardglow_uikitCase(@"detached-zero-presentation-does-not-collapse-valid-release-fade", ^{
+        keyboardglow_uikitReset(); KeyboardGlowUIKitKGFixture *old=keyboardglow_uikitFixture();
+        keyboardglow_showPressedKey(layout,old.key,old.layers,UIColor.redColor,NULL);
+        keyboardglow_fadePressedKey(old.key);
+        CALayer *oldTint=keyboardglow_uikitNamed(old.key.layer,@"KeyboardGlow.pressed-key-background");
+        oldTint.opacity=0;
+        CABasicAnimation *zero=[CABasicAnimation animationWithKeyPath:@"opacity"];
+        zero.fromValue=@0; zero.toValue=@0; zero.duration=1.0;
+        [oldTint addAnimation:zero forKey:@"KeyboardGlow.test-stale-zero"];
+        [old.key removeFromSuperview];
+        KeyboardGlowUIKitKGFixture *normal=keyboardglow_uikitFixture();
+        CFTimeInterval deadline=CACurrentMediaTime()+1.4; const char *reason=NULL;
+        keyboardglow_uikitCheck(keyboardglow_handoffPressedFade(layout,old.key,normal.key,normal.layers,
+            UIColor.redColor,deadline,&reason),@"normal key accepts same-touch remaining fade");
+        CALayer *fresh=keyboardglow_uikitNamed(normal.key.layer,@"KeyboardGlow.pressed-key-background");
+        CABasicAnimation *fade=(id)[fresh animationForKey:@"KeyboardGlow.pressed-key-fade"];
+        keyboardglow_uikitCheck(fade && [fade.fromValue doubleValue]>0.1 && fade.duration>1.3 && fade.duration<=1.4,
+            @"unrendered previous key cannot create invisible zero-to-zero normal state");
+        keyboardglow_endGlow(layout,YES); keyboardglow_uikitReset();
+    });
     keyboardglow_uikitCase(@"appearance-reports-real-reject-and-late-ready", ^{
         keyboardglow_uikitReset(); KeyboardGlowUIKitKGFixture *f=keyboardglow_uikitFixture();
         const char *reason=NULL; id image=f.layers.keyboardglow_glyph.contents;
@@ -13,6 +57,23 @@ static void keyboardglow_uikitRecoveryCases(void) {
         f.layers.keyboardglow_glyph=f.layers.keyboardglow_background;
         keyboardglow_uikitCheck(!keyboardglow_applyKeyAppearanceWithReason(f.key,f.layers,@"Custom",nil,&reason) &&
             !strcmp(reason,"appearance-combined-layer"),@"combined representation still rejected with exact reason");
+    });
+    keyboardglow_uikitCase(@"release-handoff-prefers-normal-sized-key-after-popup-detaches", ^{
+        keyboardglow_uikitReset(); KeyboardGlowUIKitKGFixture *popup=keyboardglow_uikitFixture();
+        popup.key.frame=CGRectMake(12,24,190,80);
+        keyboardglow_showPressedKey(layout,popup.key,popup.layers,UIColor.systemGreenColor,NULL);
+        keyboardglow_fadePressedKey(popup.key); [popup.key removeFromSuperview];
+        KeyboardGlowUIKitKGFixture *normal=keyboardglow_uikitFixture();
+        CFTimeInterval deadline=CACurrentMediaTime()+1.6; const char *reason=NULL;
+        keyboardglow_uikitCheck(keyboardglow_handoffPressedFade(layout,popup.key,normal.key,normal.layers,
+            UIColor.systemGreenColor,deadline,&reason),@"detached magnified key hands color to normal target");
+        CALayer *resting=keyboardglow_uikitNamed(normal.key.layer,@"KeyboardGlow.pressed-key-background");
+        CABasicAnimation *fade=(id)[resting animationForKey:@"KeyboardGlow.pressed-key-fade"];
+        keyboardglow_uikitCheck(resting && resting.superlayer==normal.key.layer && fade &&
+            [fade.fromValue doubleValue]>0.1 && fade.duration>1.5 && fade.duration<=1.6 &&
+            [normal.key.layer.sublayers indexOfObject:resting]<[normal.key.layer.sublayers indexOfObject:normal.layers.keyboardglow_glyph],
+            @"normal-sized key remains visibly tinted below glyph until shared deadline");
+        keyboardglow_endGlow(layout,YES); keyboardglow_uikitReset();
     });
     keyboardglow_uikitCase(@"release-handoff-preserves-remaining-deadline-and-original-glyph", ^{
         keyboardglow_uikitReset(); KeyboardGlowUIKitKGFixture *active=keyboardglow_uikitFixture();

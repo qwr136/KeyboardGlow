@@ -381,8 +381,6 @@ static KeyboardGlowLayers *keyboardglow_pressedLayers(UIView *keyView, const cha
     else if (background.superlayer!=root) failure="cap-background-parent";
     else if (glyph.superlayer!=root) failure="cap-glyph-parent";
     else if (!background.contents) failure="cap-background-empty";
-    else if (!CATransform3DIsIdentity(background.transform)) failure="cap-background-transform";
-    else if (!CATransform3DIsIdentity(glyph.transform)) failure="cap-glyph-transform";
     else if (!keyboardglow_canPlaceCap(background.frame,root.bounds)) failure="cap-background-frame";
     if (failure) { if (reason) *reason=failure; return nil; }
     NSUInteger bi=[root.sublayers indexOfObjectIdenticalTo:background];
@@ -885,8 +883,43 @@ static BOOL keyboardglow_currentTouchValid(UIView *layout,KeyboardGlowWeakViewBo
         box.keyboardglow_spacePresentationGeneration==keyboardglow_state(layout).keyboardglow_presentationGeneration &&
         keyboardglow_stateSafeNow(keyboardglow_state(layout));
 }
+static BOOL keyboardglow_normalReleaseGeometryMatches(UIView *view,UIView *layout,KeyboardGlowWeakViewBox *box) {
+    if (!view || !box.keyboardglow_hasFrame) return NO;
+    CGRect actual=[view convertRect:view.bounds toView:layout],expected=box.keyboardglow_frameInLayout;
+    if (!keyboardglow_canPlaceCap(actual,layout.bounds) || !keyboardglow_canPlaceCap(expected,layout.bounds)) return NO;
+    CGFloat wt=MAX(4.0,expected.size.width*0.18),ht=MAX(4.0,expected.size.height*0.18);
+    CGPoint ac=CGPointMake(CGRectGetMidX(actual),CGRectGetMidY(actual));
+    CGPoint ec=CGPointMake(CGRectGetMidX(expected),CGRectGetMidY(expected));
+    return fabs(actual.size.width-expected.size.width)<=wt && fabs(actual.size.height-expected.size.height)<=ht &&
+        fabs(ac.x-ec.x)<=wt && fabs(ac.y-ec.y)<=ht;
+}
+static UIView *keyboardglow_normalKeyViewAfterRelease(UIView *layout,KeyboardGlowWeakViewBox *box) {
+    if (!layout || !box || !box.keyboardglow_touchEnded || !box.keyboardglow_hasFrame || !keyboardglow_keyViewClass) return nil;
+    id plane=keyboardglow_object(layout,@selector(keyplane));
+    if (!plane || plane!=box.keyboardglow_plane) return nil;
+    NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithObject:layout]; UIView *found=nil;
+    for (NSUInteger i=0;i<queue.count;i++) {
+        if (i>=128) return nil;
+        UIView *parent=queue[i]; NSUInteger depth=0;
+        for (UIView *v=parent;v && v!=layout;v=v.superview) if (++depth>32) return nil;
+        for (UIView *candidate in parent.subviews) {
+            if ([candidate isKindOfClass:keyboardglow_keyViewClass] && candidate!=box.keyboardglow_view &&
+                candidate.window==layout.window && !candidate.hidden && candidate.alpha>0.01 &&
+                keyboardglow_object(candidate,@selector(key))==box.keyboardglow_key &&
+                keyboardglow_object(candidate,@selector(keyplane))==plane &&
+                keyboardglow_normalReleaseGeometryMatches(candidate,layout,box)) {
+                if (found && found!=candidate) return nil;
+                found=candidate;
+            }
+            if (queue.count+parent.subviews.count>128) return nil;
+        }
+        [queue addObjectsFromArray:parent.subviews];
+    }
+    return found;
+}
 static UIView *keyboardglow_resolveCurrentCap(UIView *layout,KeyboardGlowWeakViewBox *box) {
     if (!keyboardglow_currentTouchValid(layout,box)) return nil;
+    if (box.keyboardglow_touchEnded) return keyboardglow_normalKeyViewAfterRelease(layout,box);
     UIView *view=keyboardglow_nativeKeyViewForTouch(layout,box.keyboardglow_key,box.keyboardglow_touchPoint);
     if (!view) {
         const char *one[]={"@"}; SEL selector=@selector(viewForKey:);
@@ -896,7 +929,7 @@ static UIView *keyboardglow_resolveCurrentCap(UIView *layout,KeyboardGlowWeakVie
                 view=keyboardglow_keyViewForTouch(candidate,layout,box.keyboardglow_key,box.keyboardglow_touchPoint);
         }
     }
-    if (!view) view=box.keyboardglow_view;
+    if (!view && !box.keyboardglow_touchEnded) view=box.keyboardglow_view;
     if (!view || view.window!=layout.window || view.hidden || view.alpha<=0.01 ||
         keyboardglow_object(view,@selector(key))!=box.keyboardglow_key || keyboardglow_layoutOf(view)!=layout) return nil;
     return view;

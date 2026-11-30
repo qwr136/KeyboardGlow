@@ -7,6 +7,18 @@
 #import <math.h>
 #import <stdlib.h>
 
+static BOOL keyboardglow_axisAlignedTransform(CATransform3D t) {
+    const CGFloat values[]={t.m11,t.m12,t.m13,t.m14,t.m21,t.m22,t.m23,t.m24,
+        t.m31,t.m32,t.m33,t.m34,t.m41,t.m42,t.m43,t.m44};
+    for (NSUInteger i=0;i<sizeof(values)/sizeof(values[0]);i++) if (!isfinite(values[i])) return NO;
+    const CGFloat eps=0.0001;
+    return t.m11>=0.35 && t.m11<=3.0 && t.m22>=0.35 && t.m22<=3.0 &&
+        fabs(t.m12)<eps && fabs(t.m13)<eps && fabs(t.m14)<eps &&
+        fabs(t.m21)<eps && fabs(t.m23)<eps && fabs(t.m24)<eps &&
+        fabs(t.m31)<eps && fabs(t.m32)<eps && fabs(t.m34)<eps &&
+        fabs(t.m43)<eps && fabs(t.m33-1)<eps && fabs(t.m44-1)<eps;
+}
+
 @implementation KeyboardGlowLayers
 @end
 
@@ -112,8 +124,8 @@ BOOL keyboardglow_applyKeyAppearanceWithReason(UIView *key, KeyboardGlowLayers *
     else if (!keyboardglow_backgroundFlag(layers.keyboardglow_separate,layers.keyboardglow_combined)) failure="appearance-flags-rejected";
     else if (bg.superlayer!=root) failure="appearance-background-parent";
     else if (glyph.superlayer!=root) failure="appearance-glyph-parent";
-    else if (!CATransform3DIsIdentity(bg.transform)) failure="appearance-background-transform";
-    else if (!CATransform3DIsIdentity(glyph.transform)) failure="appearance-glyph-transform";
+    else if (!keyboardglow_axisAlignedTransform(bg.transform)) failure="appearance-background-transform";
+    else if (!keyboardglow_axisAlignedTransform(glyph.transform)) failure="appearance-glyph-transform";
     else if (!keyboardglow_canPlaceCap(bg.frame,root.bounds)) failure="appearance-background-frame";
     NSArray<CALayer *> *sublayers=root.sublayers;
     NSUInteger backgroundIndex=bg?[sublayers indexOfObjectIdenticalTo:bg]:NSNotFound;
@@ -223,9 +235,12 @@ BOOL keyboardglow_showPressedKey(UIView *layout, UIView *keyView,
     if (!layers || ![color isKindOfClass:UIColor.class]) { if (reason) *reason="layers-or-color-missing"; return NO; }
     CALayer *root=keyView.layer, *background=layers.keyboardglow_background, *glyph=layers.keyboardglow_glyph;
     if (!background || !glyph || background==glyph || background.superlayer!=root || glyph.superlayer!=root ||
-        !background.contents || !keyboardglow_backgroundFlag(layers.keyboardglow_separate,layers.keyboardglow_combined) ||
-        !CATransform3DIsIdentity(background.transform) || !CATransform3DIsIdentity(glyph.transform) ||
-        !keyboardglow_canPlaceCap(background.frame,root.bounds)) { if (reason) *reason="render-layers-not-separate-or-valid"; return NO; }
+        !background.contents || !keyboardglow_backgroundFlag(layers.keyboardglow_separate,layers.keyboardglow_combined)) {
+        if (reason) *reason="render-layers-not-separate-or-valid"; return NO;
+    }
+    if (!keyboardglow_axisAlignedTransform(background.transform)) { if (reason) *reason="cap-background-transform"; return NO; }
+    if (!keyboardglow_axisAlignedTransform(glyph.transform)) { if (reason) *reason="cap-glyph-transform"; return NO; }
+    if (!keyboardglow_canPlaceCap(background.frame,root.bounds)) { if (reason) *reason="cap-background-frame"; return NO; }
     NSUInteger bgIndex=[root.sublayers indexOfObjectIdenticalTo:background];
     NSUInteger glyphIndex=[root.sublayers indexOfObjectIdenticalTo:glyph];
     if (bgIndex==NSNotFound || glyphIndex==NSNotFound || bgIndex>=glyphIndex) {
@@ -396,7 +411,7 @@ BOOL keyboardglow_handoffPressedFade(UIView *layout,UIView *oldKey,UIView *newKe
     BOOL unchanged=background && glyph && background!=glyph && background.contents &&
         keyboardglow_backgroundFlag(layers.keyboardglow_separate,layers.keyboardglow_combined) &&
         background.superlayer==root && glyph.superlayer==root &&
-        CATransform3DIsIdentity(background.transform) && CATransform3DIsIdentity(glyph.transform) &&
+        keyboardglow_axisAlignedTransform(background.transform) && keyboardglow_axisAlignedTransform(glyph.transform) &&
         keyboardglow_canPlaceCap(background.frame,root.bounds) && bi!=NSNotFound && gi!=NSNotFound &&
         ti!=NSNotFound && bi<ti && ti<gi && [color isKindOfClass:UIColor.class] &&
         current.keyboardglow_tint.mask.contents==background.contents &&
@@ -405,7 +420,9 @@ BOOL keyboardglow_handoffPressedFade(UIView *layout,UIView *oldKey,UIView *newKe
         CGRectEqualToRect(current.keyboardglow_tint.mask.contentsCenter,background.contentsCenter) &&
         [current.keyboardglow_tint.mask.contentsGravity isEqual:background.contentsGravity] &&
         current.keyboardglow_tint.zPosition==background.zPosition;
-    if (unchanged && current && current.keyboardglow_layout==layout && current.keyboardglow_tint.superlayer==newKey.layer &&
+    CALayer *currentPresentation=current.keyboardglow_tint.presentationLayer;
+    BOOL currentFadeVisible=!currentPresentation || currentPresentation.opacity>0.01 || remaining<=0.10;
+    if (unchanged && current && currentFadeVisible && current.keyboardglow_layout==layout && current.keyboardglow_tint.superlayer==newKey.layer &&
         fabs(current.keyboardglow_fadeDeadline-deadline)<0.001 &&
         CGRectEqualToRect(current.keyboardglow_tint.frame,layers.keyboardglow_background.frame) &&
         [current.keyboardglow_tint animationForKey:@"KeyboardGlow.pressed-key-fade"]) {
@@ -413,8 +430,17 @@ BOOL keyboardglow_handoffPressedFade(UIView *layout,UIView *oldKey,UIView *newKe
     }
     KeyboardGlowPressedTint *old=objc_getAssociatedObject(oldKey,&keyboardglow_pressedTintKey);
     CGFloat alpha=0.62*MIN(1.0,remaining/1.8);
-    if (old.keyboardglow_tint.presentationLayer)
-        alpha=MIN(alpha,old.keyboardglow_tint.presentationLayer.opacity);
+    CALayer *oldTint=old.keyboardglow_tint;
+    UIView *oldOwner=old.keyboardglow_keyView;
+    if (old && oldTint && oldOwner && oldOwner.window==layout.window && !oldOwner.hidden &&
+        oldOwner.alpha>0.01 && oldTint.superlayer==oldOwner.layer &&
+        objc_getAssociatedObject(oldOwner,&keyboardglow_pressedTintKey)==old) {
+        CALayer *oldPresentation=oldTint.presentationLayer;
+        CGFloat sample=oldPresentation ? oldPresentation.opacity : oldTint.opacity;
+        // A detached/unrendered former key can report a stale zero sample even though
+        // this touch still has time remaining. Never turn a valid handoff into 0→0.
+        if (isfinite(sample) && sample>0.01) alpha=MIN(alpha,sample);
+    }
     if (!keyboardglow_showPressedKey(layout,newKey,layers,color,reason)) return NO;
     KeyboardGlowPressedTint *fresh=objc_getAssociatedObject(newKey,&keyboardglow_pressedTintKey);
     if (old && old!=fresh) keyboardglow_removePressedTint(old);
