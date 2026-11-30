@@ -41,6 +41,15 @@ class NativeRenderingTests(unittest.TestCase):
         self.assertIn('objc_msgSend)(fresh,@selector(setDisplayString:)', plain)
         self.assertNotIn('objc_msgSend)(original,@selector(setDisplayString:)', plain)
 
+    def test_uikit_foreign_traits_block_has_no_selector_argument(self):
+        fixture=(ROOT/'tests/ui/KeyboardGlowNativeTests.inc').read_text()
+        probe=fixture[fixture.index('IMP foreign='):fixture.index('native-disable-mid-draw-finishes-isolated-transaction')]
+        self.assertIn('imp_implementationWithBlock(^id(id receiver,id key,id plane)',probe)
+        self.assertNotIn('id command',probe)
+        self.assertIn('receiver==expectedFactory && key==expectedKey && plane==expectedPlane',probe)
+        self.assertIn('foreignCalls==2',probe)
+        self.assertIn('imp_removeBlock(foreign)',probe)
+
     def test_uikit_runner_overlaps_cold_boot_and_records_finite_progress(self):
         runner=(ROOT/'tests/ui/run_simulator.py').read_text()
         self.assertIn('deadline = started + 600',runner)

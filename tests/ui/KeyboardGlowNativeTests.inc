@@ -236,8 +236,12 @@ static void keyboardglow_runNativeTests(void) {
         SEL selector=@selector(traitsForKey:onKeyplane:);
         Method method=class_getInstanceMethod(KeyboardGlowNativeFixtureFactory.class,selector);
         IMP owned=method_getImplementation(method);
-        IMP foreign=imp_implementationWithBlock(^id(id receiver,id command,id key,id plane) {
-            (void)receiver; (void)command; (void)key; (void)plane;
+        __block NSUInteger foreignCalls=0;
+        __weak id expectedFactory=g.factory,expectedKey=g.key,expectedPlane=g.layout.keyplane;
+        // imp_implementationWithBlock receives self and explicit method arguments, NOT _cmd.
+        IMP foreign=imp_implementationWithBlock(^id(id receiver,id key,id plane) {
+            keyboardglow_uikitCheck(receiver==expectedFactory && key==expectedKey && plane==expectedPlane,@"foreign traits block receives self/key/plane without _cmd");
+            foreignCalls++;
             KeyboardGlowNativeFixtureTraits *value=[KeyboardGlowNativeFixtureTraits new];
             value.hashString=@"foreign-hash"; return value;
         });
@@ -245,7 +249,11 @@ static void keyboardglow_runNativeTests(void) {
             class_replaceMethod(KeyboardGlowNativeFixtureFactory.class,selector,foreign,method_getTypeEncoding(method));
             keyboardglow_nativeRender(g);
             keyboardglow_uikitCheck(!keyboardglow_nativeTicketForView(g.view) && [[g.view.observedDrawTraits hashString] isEqual:@"foreign-hash"] && g.view.observedDrawContents==g.factory.nativeDisplay,@"changed traits IMP refuses to reauthorize partial hooks");
-        } @finally { class_replaceMethod(KeyboardGlowNativeFixtureFactory.class,selector,owned,method_getTypeEncoding(method)); [g.layout removeFromSuperview]; }
+            keyboardglow_uikitCheck(foreignCalls==2,@"foreign traits called exactly once at layer and draw stages");
+        } @finally {
+            class_replaceMethod(KeyboardGlowNativeFixtureFactory.class,selector,owned,method_getTypeEncoding(method));
+            imp_removeBlock(foreign); [g.layout removeFromSuperview];
+        }
     });
     keyboardglow_uikitCase(@"native-disable-mid-draw-finishes-isolated-transaction", ^{
         keyboardglow_nativeConfigure(YES,@"A"); KeyboardGlowNativeFixtureGraph *g=keyboardglow_nativeFixtureGraph();
