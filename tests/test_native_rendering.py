@@ -72,6 +72,8 @@ class NativeRenderingTests(unittest.TestCase):
         runner=(ROOT/'tests/ui/run_simulator.py').read_text()
         self.assertIn('deadline = started + 600',runner)
         self.assertIn("'deadline_seconds': 600",runner)
+        self.assertIn("root/'Hooks/KeyboardGlowMain.xm'",runner)
+        self.assertIn("root/'Sources/KeyboardGlowEffects.h'",runner)
         self.assertLess(runner.index("run('xcrun', 'simctl', 'boot', udid)"),
                         runner.index("run('xcrun', '--sdk', 'iphonesimulator', 'clang'"))
         self.assertIn("progress_source = container / 'Documents' / (name + '-progress.json')",runner)

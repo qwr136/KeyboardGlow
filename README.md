@@ -15,7 +15,7 @@
 
 ## 诊断（默认关闭）
 
-诊断模式默认关闭。文件由 `jbroot("/Library/KeyboardGlow/diagnostics.log")` 解析；`/var/jb/Library/KeyboardGlow/diagnostics.log` 仅是常见映射示例，不保证每台 RootHide 设备一致。打开「设置 → 键盘光效 → 诊断模式」，在出问题的 App 中按几次空格/任意键后，返回设置页点「分享诊断日志」，通过 iOS 分享面板把附件发到本聊天。日志最多 128 KiB，超限时清空后继续记录；空格阶段每进程最多 96 条。记录仅包含时间、宿主 Bundle ID、固定事件名、空格图层状态位和波纹创建/跳过原因，不包含空格标签文字、键值、聊天输入或触点坐标。若分享按钮提示无日志，先确认诊断开关已打开，再切到问题 App 复现后返回设置分享。
+诊断模式默认关闭。文件由 `jbroot("/Library/KeyboardGlow/diagnostics.log")` 解析；`/var/jb/Library/KeyboardGlow/diagnostics.log` 仅是常见映射示例，不保证每台 RootHide 设备一致。打开「设置 → 键盘光效 → 诊断模式」，在出问题的 App 中按几次空格/任意键后，返回设置页点「分享诊断日志」，通过 iOS 分享面板把附件发到本聊天。日志超过 512 KiB 后在下次写入时清空，空格阶段和渲染跟踪各限 1024 条，重新开启会重置预算。记录包含时间、宿主 Bundle ID、触摸及视图编号、功能键类别、图层状态和拒绝原因，不含自定义文字、普通字符键的具体键值、输入内容或触点坐标。若分享按钮提示无日志，先确认诊断开关已打开，再切到问题 App 复现后返回设置分享。
 
 空格状态位：`0x01` 自定义标签存在，`0x02` 挂在键视图，`0x04` 标签/键视图在窗口可见，`0x08` 当前原字形仍在键图层且有内容，`0x10` 原字形隐藏。它们描述图层状态，不等于最终屏幕像素。按键诊断事件 `pressed-key-background-changed` 仅表示本键颜色层成功插入；`touch-skip` 表示当前键帽图层不可安全取得，因此本次不会上色。
 
@@ -34,7 +34,11 @@ Space键底色诊断会记录按压着色跳过原因；若首帧原生渲染图
 
 新 UIKit 回归用真实兄弟视图与新建按压实例，验证登记身份、坐标转换、可见颜色像素、字形未染、文字覆盖及旧票据清理；并覆盖错误窗口/plane/类型/重复 owner/预算/ABI 的负例。这仍不是 iOS 16.5 私有键盘真机验收。
 
-## 真机验收顺序
+### Diagnostic mode capture (3.60+)
+
+Enable **诊断模式（不记录输入内容）** once per target host before reproduction. Each native touch receives a correlation ID before the UIKit callback; appearance, active-key ownership, cap/fallback rendering, retry and release records reuse that ID. Release samples are collected at ~30, 120, 300, 600, 1000, 1500 and 1820 ms and record only whether the plugin-owned cap/fallback tint is attached, model/presentation opacity and remaining fixed deadline. No typed text, key value, touch coordinates, object address, or app hierarchy is logged. Space diagnostics are capped at 1024 events per process; render traces at 1024; the shared log rotates at 512 KiB. Disable diagnostics after capture to stop sampling, then use **分享诊断日志**.
+
+
 
 1. 总开关关闭时，中文拼音和英文键盘恢复系统原色；开启后，在备忘录观察每个键上的不同随机底色，试空格标签与按住发光。
 2. 回车键颜色设置支持透明度，搜索、发送、完成三种动作应共享此颜色；Go 等其他动作不在当前映射内。

@@ -399,6 +399,37 @@ unsigned keyboardglow_pressedEffectState(UIView *keyView,UIView *layout) {
     return bits;
 }
 
+void keyboardglow_pressedEffectMetrics(UIView *keyView,UIView *layout,KeyboardGlowPressedEffectMetrics *metrics) {
+    if (!metrics) return;
+    *metrics=(KeyboardGlowPressedEffectMetrics){.keyModelOpacity=-1,.keyPresentationOpacity=-1,
+        .fallbackModelOpacity=-1,.fallbackPresentationOpacity=-1};
+    if (!NSThread.isMainThread) return;
+    KeyboardGlowPressedTint *key=objc_getAssociatedObject(keyView,&keyboardglow_pressedTintKey);
+    KeyboardGlowPressedTint *fallback=objc_getAssociatedObject(layout,&keyboardglow_pressedLayoutTintKey);
+    if (!fallback && layout) {
+        KeyboardGlowPressedTintSet *set=objc_getAssociatedObject(layout,&keyboardglow_pressedTintSetKey);
+        for (KeyboardGlowPressedTint *candidate in set.keyboardglow_active.reverseObjectEnumerator)
+            if (candidate.keyboardglow_isLayoutFallback && candidate.keyboardglow_layout==layout &&
+                candidate.keyboardglow_tint.superlayer==layout.layer) { fallback=candidate; break; }
+    }
+    if (key.keyboardglow_tint) {
+        CALayer *layer=key.keyboardglow_tint;
+        metrics->keyTintAttached=(layer.superlayer==keyView.layer);
+        metrics->keyFadeAttached=([layer animationForKey:@"KeyboardGlow.pressed-key-fade"]!=nil);
+        metrics->keyModelOpacity=layer.opacity;
+        CALayer *presentation=layer.presentationLayer;
+        metrics->keyPresentationOpacity=presentation ? presentation.opacity : -1;
+    }
+    if (fallback.keyboardglow_tint) {
+        CALayer *layer=fallback.keyboardglow_tint;
+        metrics->fallbackAttached=(layer.superlayer==layout.layer);
+        metrics->fallbackFadeAttached=([layer animationForKey:@"KeyboardGlow.pressed-key-fade"]!=nil);
+        metrics->fallbackModelOpacity=layer.opacity;
+        CALayer *presentation=layer.presentationLayer;
+        metrics->fallbackPresentationOpacity=presentation ? presentation.opacity : -1;
+    }
+}
+
 // Never move/snapshot the native key view. Retarget ONLY our own color into a
 // separately validated current key's background/glyph gap, using the old deadline.
 BOOL keyboardglow_handoffPressedFade(UIView *layout,UIView *oldKey,UIView *newKey,

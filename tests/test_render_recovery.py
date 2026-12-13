@@ -6,6 +6,42 @@ ROOT=Path(__file__).resolve().parents[1]
 def src(path): return strip_comments((ROOT/path).read_text())
 
 class RenderRecoveryTests(unittest.TestCase):
+    def test_diagnostics_correlate_touch_and_sample_real_fade_frames_without_content(self):
+        hook=src('Hooks/KeyboardGlowMain.xm')
+        effects=src('Sources/KeyboardGlowEffects.m')
+        self.assertIn('keyboardglow_pendingTouchID',hook)
+        self.assertIn('touch-down-before-orig',hook)
+        self.assertIn('box.keyboardglow_touchID=pendingTouchID',hook)
+        self.assertIn('keyboardglow_traceEvents>=1024',hook)
+        self.assertIn('keyboardglow_diagSpaceEvents >= 1024',hook)
+        self.assertIn('512 * 1024',hook)
+        self.assertNotIn('256 * 1024',hook)
+        self.assertIn('layoutState.keyboardglow_pendingTouchID',hook)
+        for t in ('0.03,0.12,0.3,0.6,1.0,1.5,1.82','release-frame',
+                  'oldTint=','newTint=','fallbackPresentationOpacity',
+                  'keyboardglow_normalKeyViewAfterRelease'):
+            self.assertIn(t,hook)
+        self.assertIn('animationForKey:@"KeyboardGlow.pressed-key-fade"',effects)
+        for forbidden in ('insertText','representedString','touch.description','locationInView:'):
+            self.assertNotIn(forbidden,hook)
+
+    def test_diagnostic_touch_isolated_during_native_callback_and_release(self):
+        hook=src('Hooks/KeyboardGlowMain.xm')
+        self.assertIn('nativeLayout.window && keyboardglow_stateSafeNow(nativeState)',hook)
+        self.assertIn('layoutState.keyboardglow_pendingTouchID ?: box.keyboardglow_touchID',hook)
+        self.assertIn('state.keyboardglow_pendingTouchID ?: box.keyboardglow_touchID',hook)
+        self.assertIn('box.keyboardglow_releaseSource=pressedKey',hook)
+        self.assertIn('UIView *old=box.keyboardglow_releaseSource;',hook)
+        self.assertIn('keyboardglow_pressedEffectMetrics(target,layout,&metrics)',hook)
+        self.assertIn('epoch!=keyboardglow_diagnosticEpoch',hook)
+        sample=hook[hook.index('static void keyboardglow_sampleReleasedEffect'):hook.index('static void keyboardglow_scheduleReleasedSamples')]
+        self.assertLess(sample.index('keyboardglow_currentTouchValid(layout,box)'),sample.index('keyboardglow_normalKeyViewAfterRelease(layout,box)'))
+
+    def test_diagnostic_disabled_path_does_not_enable_sampling(self):
+        hook=src('Hooks/KeyboardGlowMain.xm')
+        self.assertIn('if (!keyboardglow_diagnosticsEnabled || !NSThread.isMainThread || !layout || !box) return',hook)
+        self.assertIn('if (index>=sizeof(times)/sizeof(times[0]) || !keyboardglow_diagnosticsEnabled) return',hook)
+
     def test_fallback_success_never_suppresses_real_cap_retry(self):
         hook=src('Hooks/KeyboardGlowMain.xm')
         touch=hook[hook.index('- (void)touchDownWithKey:'):hook.index('- (void)touchUp:')]

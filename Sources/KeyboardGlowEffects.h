@@ -2,6 +2,19 @@
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 
+typedef struct {
+    BOOL keyTintAttached;
+    BOOL keyFadeAttached;
+    BOOL fallbackAttached;
+    BOOL fallbackFadeAttached;
+    CGFloat keyModelOpacity;
+    CGFloat keyPresentationOpacity;
+    CGFloat fallbackModelOpacity;
+    CGFloat fallbackPresentationOpacity;
+} KeyboardGlowPressedEffectMetrics;
+FOUNDATION_EXPORT void keyboardglow_pressedEffectMetrics(UIView *keyView, UIView *layout,
+    KeyboardGlowPressedEffectMetrics *metrics);
+
 @interface KeyboardGlowLayers : NSObject
 @property(nonatomic, strong) CALayer *keyboardglow_background;
 @property(nonatomic, strong) CALayer *keyboardglow_glyph;
