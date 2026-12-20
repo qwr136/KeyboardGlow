@@ -310,7 +310,7 @@ class KeyboardGlowRegressions(unittest.TestCase):
         self.assertIn('pressed-key-color-retry-pending', hook)
         self.assertIn('pressed-key-color-retry-exhausted', hook)
         self.assertIn('keyboardglow_schedulePressedTintRetry(layout,box,0)', touch)
-        self.assertIn('static const NSTimeInterval delays[]={0.04,0.06,0.08}', hook)
+        self.assertIn('static const NSTimeInterval delays[]={0.04,0.10,0.18,0.32,0.50}', hook)
         self.assertIn('touchEnded', hook)
         self.assertIn('keyboardglow_handoffPressedFade(layout,box.keyboardglow_view,view,layers,', hook)
         self.assertIn('[view isDescendantOfView:layout]', hook)

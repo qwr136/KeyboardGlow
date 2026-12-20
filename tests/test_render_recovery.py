@@ -50,11 +50,23 @@ class RenderRecoveryTests(unittest.TestCase):
         self.assertLess(touch.index('if (!capShown)'),touch.index('if (shown)'))
         self.assertIn('keyboardglow_spaceAppearanceState(cap)!=31u',touch)
         retry=hook[hook.index('static void keyboardglow_schedulePressedTintRetry(UIView *layout, KeyboardGlowWeakViewBox *box, NSUInteger attempt) {'):hook.index('static void keyboardglow_afterNativeRelease(UIView *layout) {')]
-        self.assertIn('box.keyboardglow_retryScheduled || box.keyboardglow_retryCount>=3',retry)
+        self.assertIn('box.keyboardglow_retryScheduled || box.keyboardglow_retryCount>=5',retry)
+        self.assertIn('static const NSTimeInterval delays[]={0.04,0.10,0.18,0.32,0.50}',retry)
         self.assertIn('box.keyboardglow_retryCount++',retry)
         self.assertIn('keyboardglow_resolveCurrentCap(strongLayout,box)',retry)
         self.assertIn('keyboardglow_styleCap(view)',retry)
         self.assertIn('pressed-retry-ended',retry)
+
+    def test_transient_space_is_reasserted_only_for_current_safe_owner(self):
+        hook=src('Hooks/KeyboardGlowMain.xm')
+        repair=hook[hook.index('static UIView *keyboardglow_resolveSpaceRepairView'):hook.index('static void keyboardglow_refreshLayout')]
+        self.assertIn('static const NSTimeInterval delays[]={0.02,0.06,0.12,0.24,0.42}',repair)
+        self.assertIn('keyboardglow_spaceRepairGeneration!=generation',repair)
+        self.assertIn('keyboardglow_object(owner,@selector(keyplane))!=strongPlane',repair)
+        self.assertIn('keyboardglow_nativeLayoutForKeyView(candidate)!=layout',repair)
+        self.assertIn('keyboardglow_styleCap(view)',repair)
+        self.assertIn('keyboardglow_spaceAppearanceState(view)==31u',repair)
+        self.assertIn('keyboardglow_scheduleSpaceRepair((UIView *)self,key,(UIView *)self,keyboardglow_object((UIView *)self,@selector(keyplane)),0)',hook)
 
     def test_release_handoff_cannot_restart_or_revive_closed_touch(self):
         hook=src('Hooks/KeyboardGlowMain.xm')
@@ -78,6 +90,8 @@ class RenderRecoveryTests(unittest.TestCase):
         self.assertNotIn('else if (!CATransform3DIsIdentity(background.transform))',hook[hook.index('static KeyboardGlowLayers *keyboardglow_pressedLayers'):hook.index('static BOOL keyboardglow_recentSafeSpaceContext')])
         touchup=hook[hook.index('- (void)touchUp:'):hook.index('- (void)touchCancelled:')]
         self.assertLess(touchup.index('%orig;'),touchup.index('keyboardglow_afterNativeRelease'))
+        self.assertIn('static const double delays[]={0.04,0.12,0.24,0.42,0.68,1.02,1.40}',hook)
+        self.assertIn('for (NSUInteger i=0;i<sizeof(delays)/sizeof(delays[0]);i++) dispatch_after',hook)
 
     def test_pressed_transform_accepts_bounded_axis_aligned_scale_and_rejects_rotation(self):
         effects=src('Sources/KeyboardGlowEffects.m')

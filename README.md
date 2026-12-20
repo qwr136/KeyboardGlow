@@ -34,7 +34,13 @@ Space键底色诊断会记录按压着色跳过原因；若首帧原生渲染图
 
 新 UIKit 回归用真实兄弟视图与新建按压实例，验证登记身份、坐标转换、可见颜色像素、字形未染、文字覆盖及旧票据清理；并覆盖错误窗口/plane/类型/重复 owner/预算/ABI 的负例。这仍不是 iOS 16.5 私有键盘真机验收。
 
-### Diagnostic mode capture (3.60+)
+### 3.70 可靠性补丁（3.60 后）
+
+- 空格文字：系统 `updateForKeyplane:key:` 原生更新完成后，在 20、60、120、240、420 ms 最多 5 次重新验证并绑定。只允许同一个 space key、keyplane、布局代次、当前窗口及安全普通输入布局；通过活动键登记重定位到新建键视图，禁用/输入状态变化后立即终止。
+- 按下键色：首帧真实 cap 尚未就绪时，复用原有限重试，将采样扩到 5 次（40–500 ms），继续按当前 active key/keyplane/窗口/代次验证，前景矩形回退不取消 cap 重试。
+- 松手渐隐：放开后在 40 ms 至 1.40 s 增加 7 个 handoff 窗口，复用固定 1.8 秒 deadline；只有唯一、同 key 的普通尺寸 cap 且背景/字形层 ABI 安全时迁移自有色层，不搬原生视图或做跨键盘蒙层。
+
+以上减少 UIKit 晚到重绘造成的丢色机会，不把模拟器通过写成真机保证。
 
 Enable **诊断模式（不记录输入内容）** once per target host before reproduction. Each native touch receives a correlation ID before the UIKit callback; appearance, active-key ownership, cap/fallback rendering, retry and release records reuse that ID. Release samples are collected at ~30, 120, 300, 600, 1000, 1500 and 1820 ms and record only whether the plugin-owned cap/fallback tint is attached, model/presentation opacity and remaining fixed deadline. No typed text, key value, touch coordinates, object address, or app hierarchy is logged. Space diagnostics are capped at 1024 events per process; render traces at 1024; the shared log rotates at 512 KiB. Disable diagnostics after capture to stop sampling, then use **分享诊断日志**.
 
